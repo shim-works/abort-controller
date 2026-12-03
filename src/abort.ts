@@ -11,6 +11,10 @@
  *     the first addEventListener. No record object per listener.
  *   - Aborted is `reason !== undefined`: abort() always stores a reason.
  *   - Events, errors and listener snapshots are only made when a signal aborts.
+ *
+ * Spackle's island rule: code is written where it runs, no module-level
+ * helpers. The exceptions are listed, with their reasons, in
+ * scripts/check-source.mjs.
  */
 
 /*
@@ -19,13 +23,13 @@
  * Plain names on Safari 7.1/8. A Symbol key is a plain property to V8: no
  * defineProperty per field, no WeakMap.
  */
-const key = (name: string): any => (typeof Symbol === 'function' ? Symbol(name) : '_' + name);
-const REASON = key('reason');
-const LISTENERS = key('listeners');
-const ONABORT = key('onabort');
-const DEPENDENTS = key('dependents');
-const SOURCES = key('sources');
-const SIGNAL = key('signal');
+const hasSymbol = typeof Symbol === 'function';
+const REASON: any = hasSymbol ? Symbol('reason') : '_reason';
+const LISTENERS: any = hasSymbol ? Symbol('listeners') : '_listeners';
+const ONABORT: any = hasSymbol ? Symbol('onabort') : '_onabort';
+const DEPENDENTS: any = hasSymbol ? Symbol('dependents') : '_dependents';
+const SOURCES: any = hasSymbol ? Symbol('sources') : '_sources';
+const SIGNAL: any = hasSymbol ? Symbol('signal') : '_signal';
 
 const CAPTURE = 1;
 const ONCE = 2;
@@ -45,38 +49,20 @@ try {
   canConstructDOMException = false;
 }
 
-const setTarget = (event: any, target: any): void => {
-  Object.defineProperty(event, 'target', { value: target, configurable: true });
-  Object.defineProperty(event, 'currentTarget', { value: target, configurable: true });
-  Object.defineProperty(event, 'srcElement', { value: target, configurable: true });
-  Object.defineProperty(event, 'eventPhase', { value: 2, configurable: true });
-};
-
 let canRetargetEvent = false;
 try {
   const probe: any = new Event('abort');
   const target = {};
-  setTarget(probe, target);
+  Object.defineProperty(probe, 'target', { value: target, configurable: true });
+  Object.defineProperty(probe, 'currentTarget', { value: target, configurable: true });
   canRetargetEvent = probe.target === target && probe.currentTarget === target;
 } catch (e) {
   canRetargetEvent = false;
 }
 
-/** DOMException where constructible, else an Error with the same name and code. */
-export const makeError = (message: string, name: string): any => {
-  if (canConstructDOMException) {
-    return new DOMException(message, name);
-  }
-  const error: any = new Error(message);
-  error.name = name;
-  error.code = name === 'AbortError' ? 20 : name === 'TimeoutError' ? 23 : 0;
-  return error;
-};
-
 /*
- * Where a real Event can't be retargeted: an object shaped like one, on
- * Event.prototype so `instanceof Event` holds. Per-event fields only; the
- * constants live on the prototype.
+ * Where a real Event can't be retargeted: an object shaped like one. Per-event
+ * fields only; the constants live on the prototype.
  */
 function PlainEvent(this: any, type: string, target: any) {
   this.type = type;
@@ -87,9 +73,9 @@ function PlainEvent(this: any, type: string, target: any) {
   this._stopped = false;
 }
 /*
- * On Event.prototype only where its attributes aren't getters there (old
- * engines keep them on the instance): assigning `target` through a getter-only
- * accessor throws in strict code.
+ * On Event.prototype, so `instanceof Event` holds, only where its attributes
+ * aren't getters there (old engines keep them on the instance): assigning
+ * `target` through a getter-only accessor throws in strict code.
  */
 const eventPrototypeHasGetters =
   typeof Event === 'function' && Object.getOwnPropertyDescriptor(Event.prototype, 'target') !== undefined;
@@ -121,32 +107,6 @@ for (const name in plainConstants) {
   Object.defineProperty(plainEventPrototype, name, { value: plainConstants[name], writable: true, configurable: true });
 }
 
-const makeAbortEvent = (target: any): any => {
-  if (!canRetargetEvent) {
-    return new (PlainEvent as any)('abort', target);
-  }
-  const event = new Event('abort');
-  setTarget(event, target);
-  return event;
-};
-
-/*
- * The listener list never shrinks: entries sit from 0 up, and the first
- * undefined type marks the end. Shrinking `length` lets V8 trim the backing
- * store, and the next add regrows it: a fresh copy each time a long-lived
- * signal (a page-wide one passed to every fetch) gains and loses listeners.
- * splice() is out too: it returns an array of what it removed.
- */
-const removeEntry = (list: any[], at: number): void => {
-  let i = at + 3;
-  for (; i < list.length && list[i] !== undefined; i++) {
-    list[i - 3] = list[i];
-  }
-  list[i - 3] = undefined;
-  list[i - 2] = undefined;
-  list[i - 1] = undefined;
-};
-
 /* ---------------------------------------------------------------- AbortSignal */
 
 /** `new AbortSignal()` throws, as native: signals come from a controller or the statics. */
@@ -169,12 +129,25 @@ const signalPrototype: any = AbortSignal.prototype;
 /**
  * Abort steps, as the spec: set the reason, mark every dependent (from any())
  * aborted too, then fire abort on this signal, then on each dependent.
+ *
+ * Each aborted any() signal leaves its sources' dependent lists (a null in its
+ * slot, O(1)), so a long-lived source (an app-wide signal paired with each
+ * request's) doesn't keep every finished request's signal alive.
  */
 const abortSignal = (signal: any, reason: any): void => {
   if (signal[REASON] !== undefined) {
     return;
   }
-  signal[REASON] = reason === undefined ? makeError('signal is aborted without reason', 'AbortError') : reason;
+  if (reason !== undefined) {
+    signal[REASON] = reason;
+  } else if (canConstructDOMException) {
+    signal[REASON] = new DOMException('signal is aborted without reason', 'AbortError');
+  } else {
+    const error: any = new Error('signal is aborted without reason');
+    error.name = 'AbortError';
+    error.code = 20;
+    signal[REASON] = error;
+  }
   const dependents = signal[DEPENDENTS];
   let fire: any[] | null = null;
   if (dependents !== null) {
@@ -183,7 +156,6 @@ const abortSignal = (signal: any, reason: any): void => {
       const dependent = dependents[i];
       if (dependent !== null && dependent[REASON] === undefined) {
         dependent[REASON] = signal[REASON];
-        release(dependent);
         if (fire === null) {
           fire = [];
         }
@@ -191,70 +163,36 @@ const abortSignal = (signal: any, reason: any): void => {
       }
     }
   }
-  release(signal);
-  signal.dispatchEvent(makeAbortEvent(signal));
-  if (fire !== null) {
-    for (let i = 0; i < fire.length; i++) {
-      fire[i].dispatchEvent(makeAbortEvent(fire[i]));
-    }
-  }
-};
-
-/**
- * An aborted any() signal leaves its sources' dependent lists, so a long-lived
- * source (an app-wide signal paired with a timeout per request) doesn't keep
- * every finished request's signal alive.
- */
-const release = (signal: any): void => {
-  const sources = signal[SOURCES];
-  if (sources === null) {
-    return;
-  }
-  signal[SOURCES] = null;
-  for (let i = 0; i < sources.length; i += 2) {
-    const list = sources[i][DEPENDENTS];
-    const at = sources[i + 1];
-    if (list !== null && list[at] === signal) {
-      list[at] = null;
-    }
-  }
-};
-
-/*
- * Add `dependent` to `source`'s dependents and return its slot. A released
- * dependent leaves a null (O(1), no scan), and the list is compacted when its
- * length reaches a power of two from 16 up, so the scan is paid once per
- * doubling. Moved dependents get their slot rewritten in their SOURCES pairs.
- */
-const addDependent = (source: any, dependent: any): number => {
-  const list = source[DEPENDENTS];
-  if (list === null) {
-    source[DEPENDENTS] = [dependent];
-    return 0;
-  }
-  const length = list.length;
-  if (length >= 16 && (length & (length - 1)) === 0) {
-    let write = 0;
-    for (let read = 0; read < length; read++) {
-      const moved = list[read];
-      if (moved === null) {
-        continue;
-      }
-      if (write !== read) {
-        list[write] = moved;
-        const pairs = moved[SOURCES];
-        for (let k = 0; k < pairs.length; k += 2) {
-          if (pairs[k] === source) {
-            pairs[k + 1] = write;
-          }
+  const count = fire === null ? 1 : fire.length + 1;
+  // Release this signal and every dependent from their sources, then fire: this one first.
+  for (let n = 0; n < count; n++) {
+    const target = n === 0 ? signal : fire![n - 1];
+    const sources = target[SOURCES];
+    if (sources !== null) {
+      target[SOURCES] = null;
+      for (let i = 0; i < sources.length; i += 2) {
+        const list = sources[i][DEPENDENTS];
+        const at = sources[i + 1];
+        if (list !== null && list[at] === target) {
+          list[at] = null;
         }
       }
-      write++;
     }
-    list.length = write;
   }
-  list.push(dependent);
-  return list.length - 1;
+  for (let n = 0; n < count; n++) {
+    const target = n === 0 ? signal : fire![n - 1];
+    let event: any;
+    if (canRetargetEvent) {
+      event = new Event('abort');
+      Object.defineProperty(event, 'target', { value: target, configurable: true });
+      Object.defineProperty(event, 'currentTarget', { value: target, configurable: true });
+      Object.defineProperty(event, 'srcElement', { value: target, configurable: true });
+      Object.defineProperty(event, 'eventPhase', { value: 2, configurable: true });
+    } else {
+      event = new (PlainEvent as any)('abort', target);
+    }
+    target.dispatchEvent(event);
+  }
 };
 
 Object.defineProperty(signalPrototype, 'aborted', {
@@ -275,8 +213,8 @@ Object.defineProperty(signalPrototype, 'reason', {
 
 /*
  * onabort, as an event handler attribute: the first non-null value adds one
- * listener (a shared trampoline) at that point in the list, so it runs in the
- * order it was set; later values swap in place.
+ * listener (this shared trampoline) at that point in the list, so it runs in
+ * the order it was set; later values swap in place.
  */
 function callOnabort(this: any, event: any) {
   const handler = this[ONABORT];
@@ -308,7 +246,16 @@ signalPrototype.throwIfAborted = function (this: any): void {
   }
 };
 
-/* EventTarget, on the signal itself. */
+/*
+ * EventTarget, on the signal itself.
+ *
+ * The listener list never shrinks: entries sit from 0 up, and the first
+ * undefined type marks the end. Shrinking `length` lets V8 trim the backing
+ * store, and the next add regrows it: a fresh copy each time a long-lived
+ * signal (a page-wide one passed to every fetch) gains and loses listeners.
+ * Removing shifts the later entries down by hand: splice() returns an array of
+ * what it removed.
+ */
 
 signalPrototype.addEventListener = function (this: any, type: any, callback: any, options?: any): void {
   if (callback === null || callback === undefined) {
@@ -367,9 +314,15 @@ signalPrototype.removeEventListener = function (this: any, type: any, callback: 
   }
   const capture = options === true || (typeof options === 'object' && options !== null && !!options.capture) ? CAPTURE : 0;
   const name = '' + type;
-  for (let i = 0; i < list.length && list[i] !== undefined; i += 3) {
-    if (list[i] === name && list[i + 1] === callback && (list[i + 2] & CAPTURE) === capture) {
-      removeEntry(list, i);
+  for (let at = 0; at < list.length && list[at] !== undefined; at += 3) {
+    if (list[at] === name && list[at + 1] === callback && (list[at + 2] & CAPTURE) === capture) {
+      let i = at + 3;
+      for (; i < list.length && list[i] !== undefined; i++) {
+        list[i - 3] = list[i];
+      }
+      list[i - 3] = undefined;
+      list[i - 2] = undefined;
+      list[i - 1] = undefined;
       return;
     }
   }
@@ -381,25 +334,13 @@ signalPrototype.removeEventListener = function (this: any, type: any, callback: 
  * A throwing listener is reported (rethrown on a timer, to window.onerror) and
  * the rest still run.
  */
-/** Call one listener. A throw is reported (rethrown on a timer, to window.onerror); the rest still run. */
-const invoke = (target: any, callback: any, event: any): void => {
-  try {
-    if (typeof callback === 'function') {
-      callback.call(target, event);
-    } else if (typeof callback.handleEvent === 'function') {
-      callback.handleEvent(event);
-    }
-  } catch (error) {
-    setTimeout(function () {
-      throw error;
-    }, 0);
-  }
-};
-
 signalPrototype.dispatchEvent = function (this: any, event: any): boolean {
   const list = this[LISTENERS];
   if (event._stopped === undefined && event.target !== this && canRetargetEvent) {
-    setTarget(event, this);
+    Object.defineProperty(event, 'target', { value: this, configurable: true });
+    Object.defineProperty(event, 'currentTarget', { value: this, configurable: true });
+    Object.defineProperty(event, 'srcElement', { value: this, configurable: true });
+    Object.defineProperty(event, 'eventPhase', { value: 2, configurable: true });
   }
   if (list === null || list[0] === undefined) {
     return !event.defaultPrevented;
@@ -409,9 +350,21 @@ signalPrototype.dispatchEvent = function (this: any, event: any): boolean {
     if (list[0] === event.type) {
       const callback = list[1];
       if ((list[2] & ONCE) !== 0) {
-        removeEntry(list, 0);
+        list[0] = undefined;
+        list[1] = undefined;
+        list[2] = undefined;
       }
-      invoke(this, callback, event);
+      try {
+        if (typeof callback === 'function') {
+          callback.call(this, event);
+        } else if (typeof callback.handleEvent === 'function') {
+          callback.handleEvent(event);
+        }
+      } catch (error) {
+        setTimeout(function () {
+          throw error;
+        }, 0);
+      }
     }
     return !event.defaultPrevented;
   }
@@ -449,9 +402,25 @@ signalPrototype.dispatchEvent = function (this: any, event: any): boolean {
         continue;
       }
       if ((snapshot[i + 2] & ONCE) !== 0) {
-        removeEntry(list, live);
+        let k = live + 3;
+        for (; k < list.length && list[k] !== undefined; k++) {
+          list[k - 3] = list[k];
+        }
+        list[k - 3] = undefined;
+        list[k - 2] = undefined;
+        list[k - 1] = undefined;
       }
-      invoke(this, callback, event);
+      try {
+        if (typeof callback === 'function') {
+          callback.call(this, event);
+        } else if (typeof callback.handleEvent === 'function') {
+          callback.handleEvent(event);
+        }
+      } catch (error) {
+        setTimeout(function () {
+          throw error;
+        }, 0);
+      }
       if (event._stopped === true) {
         stopped = true;
       }
@@ -464,12 +433,29 @@ signalPrototype.dispatchEvent = function (this: any, event: any): boolean {
 
 (AbortSignal as any).abort = function (reason?: any): any {
   const signal = new (Signal as any)();
-  signal[REASON] = reason === undefined ? makeError('signal is aborted without reason', 'AbortError') : reason;
+  if (reason !== undefined) {
+    signal[REASON] = reason;
+  } else if (canConstructDOMException) {
+    signal[REASON] = new DOMException('signal is aborted without reason', 'AbortError');
+  } else {
+    const error: any = new Error('signal is aborted without reason');
+    error.name = 'AbortError';
+    error.code = 20;
+    signal[REASON] = error;
+  }
   return signal;
 };
 
+/** The shared timer callback: one function for every timeout(), no closure each. */
 function onTimeout(signal: any) {
-  abortSignal(signal, makeError('signal timed out', 'TimeoutError'));
+  if (canConstructDOMException) {
+    abortSignal(signal, new DOMException('signal timed out', 'TimeoutError'));
+    return;
+  }
+  const error: any = new Error('signal timed out');
+  error.name = 'TimeoutError';
+  error.code = 23;
+  abortSignal(signal, error);
 }
 
 (AbortSignal as any).timeout = function (milliseconds: any): any {
@@ -486,6 +472,11 @@ function onTimeout(signal: any) {
  * any(signals): aborted now if a source is, else a dependent of every source.
  * A source made by any() contributes its own sources, as the spec. Signals
  * from another implementation (a native one) are followed with a listener.
+ *
+ * The result sits in each source's dependents list. A released dependent
+ * leaves a null, and a list is compacted when its length reaches a power of
+ * two from 16 up, so the scan is paid once per doubling; moved dependents get
+ * their slot rewritten in their own [source, slot, ...] pairs.
  */
 (AbortSignal as any).any = function (signals: any): any {
   const list: any[] = [];
@@ -493,7 +484,7 @@ function onTimeout(signal: any) {
     for (let i = 0; i < signals.length; i++) {
       list.push(signals[i]);
     }
-  } else if (signals !== null && signals !== undefined && typeof Symbol === 'function' && typeof signals[Symbol.iterator] === 'function') {
+  } else if (signals !== null && signals !== undefined && hasSymbol && typeof signals[Symbol.iterator] === 'function') {
     const iterator = signals[Symbol.iterator]();
     for (let step = iterator.next(); !step.done; step = iterator.next()) {
       list.push(step.value);
@@ -513,25 +504,50 @@ function onTimeout(signal: any) {
   result[SOURCES] = sources;
   let foreign: any[] | null = null;
   for (let i = 0; i < list.length; i++) {
-    const source = list[i];
-    if (!(source instanceof (Signal as any))) {
+    const given = list[i];
+    if (!(given instanceof (Signal as any))) {
       if (foreign === null) {
         foreign = [];
       }
-      foreign.push(source);
+      foreign.push(given);
       continue;
     }
-    const own = source[SOURCES];
-    if (own === null) {
-      if (sources.indexOf(source) === -1) {
-        sources.push(source, addDependent(source, result));
+    const own = given[SOURCES];
+    const count = own === null ? 1 : own.length / 2;
+    for (let j = 0; j < count; j++) {
+      const source = own === null ? given : own[j * 2];
+      if (sources.indexOf(source) !== -1) {
+        continue;
       }
-      continue;
-    }
-    for (let j = 0; j < own.length; j += 2) {
-      if (sources.indexOf(own[j]) === -1) {
-        sources.push(own[j], addDependent(own[j], result));
+      const dependents = source[DEPENDENTS];
+      if (dependents === null) {
+        source[DEPENDENTS] = [result];
+        sources.push(source, 0);
+        continue;
       }
+      const length = dependents.length;
+      if (length >= 16 && (length & (length - 1)) === 0) {
+        let write = 0;
+        for (let read = 0; read < length; read++) {
+          const moved = dependents[read];
+          if (moved === null) {
+            continue;
+          }
+          if (write !== read) {
+            dependents[write] = moved;
+            const pairs = moved[SOURCES];
+            for (let k = 0; k < pairs.length; k += 2) {
+              if (pairs[k] === source) {
+                pairs[k + 1] = write;
+              }
+            }
+          }
+          write++;
+        }
+        dependents.length = write;
+      }
+      dependents.push(result);
+      sources.push(source, dependents.length - 1);
     }
   }
   if (foreign !== null) {
@@ -568,7 +584,7 @@ controllerPrototype.abort = function (this: any, reason?: any): void {
   abortSignal(this[SIGNAL], reason);
 };
 
-if (typeof Symbol === 'function' && Symbol.toStringTag) {
+if (hasSymbol && Symbol.toStringTag) {
   Object.defineProperty(signalPrototype, Symbol.toStringTag, { value: 'AbortSignal', configurable: true });
   Object.defineProperty(controllerPrototype, Symbol.toStringTag, { value: 'AbortController', configurable: true });
 }

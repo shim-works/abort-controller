@@ -10,7 +10,7 @@
  *
  * Want the classes without the globals? `@shim-works/abort-controller/ponyfill`.
  */
-import { AbortController, AbortSignal, makeError } from './abort.js';
+import { AbortController, AbortSignal } from './abort.js';
 import { define } from './define.js';
 
 const win: any = window;
@@ -32,7 +32,8 @@ if (typeof NativeController !== 'function' || typeof NativeSignal !== 'function'
   if (typeof NativeSignal.prototype.throwIfAborted !== 'function') {
     define(NativeSignal.prototype, 'throwIfAborted', function (this: any) {
       if (this.aborted) {
-        throw this.reason !== undefined ? this.reason : makeError('signal is aborted without reason', 'AbortError');
+        // A native AbortController means Chrome 66+ / Safari 12.1+: DOMException is constructible.
+        throw this.reason !== undefined ? this.reason : new DOMException('signal is aborted without reason', 'AbortError');
       }
     });
   }
@@ -44,7 +45,7 @@ if (typeof NativeController !== 'function' || typeof NativeSignal !== 'function'
       }
       const controller = new NativeController();
       setTimeout(function () {
-        controller.abort(makeError('signal timed out', 'TimeoutError'));
+        controller.abort(new DOMException('signal timed out', 'TimeoutError'));
       }, ms);
       return controller.signal;
     });
