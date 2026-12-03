@@ -12,6 +12,13 @@
  * Installs on self, the page or a Web Worker, as the other AbortController
  * polyfills do.
  *
+ * A native fetch with no AbortController (Chrome 42–65, Safari 10.1–12.0)
+ * ignores a signal. Where ours installs and fetch is the engine's own (not a
+ * polyfill, which handles signals itself), fetch and Request are wrapped, as
+ * abortcontroller-polyfill does: aborting rejects the promise with the
+ * signal's reason. The engine can't cancel its own request, so the download
+ * finishes in the background and is discarded. The ponyfill entry never wraps.
+ *
  * Want the classes without the globals? `@shim-works/abort-controller/ponyfill`.
  */
 import { AbortController, AbortSignal } from './abort.js';
@@ -24,6 +31,62 @@ const NativeSignal = scope.AbortSignal;
 if (typeof NativeController !== 'function' || typeof NativeSignal !== 'function') {
   define(scope, 'AbortController', AbortController);
   define(scope, 'AbortSignal', AbortSignal);
+  const nativeFetch = scope.fetch;
+  if (typeof nativeFetch === 'function' && nativeFetch.polyfill !== true) {
+    const NativeRequest = scope.Request;
+    /*
+     * The init the engine sees has no signal: an engine with fetch but no
+     * AbortSignal ignores it anyway, and one that checks (a test browser with
+     * the natives removed) would throw on ours. Copied only when there is one.
+     */
+    const withoutSignal = function (init: any): any {
+      const copy: any = {};
+      for (const name in init) {
+        if (name !== 'signal') {
+          copy[name] = init[name];
+        }
+      }
+      return copy;
+    };
+    if (typeof NativeRequest === 'function' && !('signal' in NativeRequest.prototype)) {
+      const SignalRequest: any = function Request(input: any, init?: any) {
+        const signal = init && init.signal !== undefined ? init.signal : input instanceof NativeRequest ? input.signal : undefined;
+        const request = new NativeRequest(input, init && init.signal !== undefined ? withoutSignal(init) : init);
+        if (signal !== undefined && signal !== null) {
+          Object.defineProperty(request, 'signal', { value: signal, configurable: true });
+        }
+        return request;
+      };
+      SignalRequest.prototype = NativeRequest.prototype;
+      define(scope, 'Request', SignalRequest);
+    }
+    define(scope, 'fetch', function fetch(input: any, init?: any) {
+      const signal = init && init.signal !== undefined ? init.signal : input !== null && typeof input === 'object' ? input.signal : undefined;
+      if (signal === undefined || signal === null) {
+        return nativeFetch.call(scope, input, init);
+      }
+      if (signal.aborted) {
+        return Promise.reject(signal.reason);
+      }
+      const plain = init && init.signal !== undefined ? withoutSignal(init) : init;
+      return new Promise(function (resolve, reject) {
+        const onAbort = function () {
+          reject(signal.reason);
+        };
+        signal.addEventListener('abort', onAbort);
+        nativeFetch.call(scope, input, plain).then(
+          function (response: any) {
+            signal.removeEventListener('abort', onAbort);
+            resolve(response);
+          },
+          function (error: any) {
+            signal.removeEventListener('abort', onAbort);
+            reject(error);
+          },
+        );
+      });
+    });
+  }
 } else {
   const statics: any = NativeSignal;
   /*
