@@ -13,6 +13,20 @@
  *   - Events, errors and listener snapshots are only made when a signal aborts.
  */
 
+/*
+ * Internal state under Symbol keys where the engine has Symbol (Chrome 38+,
+ * Safari 9+), so Object.keys() and JSON.stringify() see nothing, as native.
+ * Plain names on Safari 7.1/8. A Symbol key is a plain property to V8: no
+ * defineProperty per field, no WeakMap.
+ */
+const key = (name: string): any => (typeof Symbol === 'function' ? Symbol(name) : '_' + name);
+const REASON = key('reason');
+const LISTENERS = key('listeners');
+const ONABORT = key('onabort');
+const DEPENDENTS = key('dependents');
+const SOURCES = key('sources');
+const SIGNAL = key('signal');
+
 const CAPTURE = 1;
 const ONCE = 2;
 
@@ -104,11 +118,11 @@ export function AbortSignal(this: any) {
 
 /** The real constructor, sharing AbortSignal.prototype. Five fields, one order. */
 function Signal(this: any) {
-  this._reason = undefined;
-  this._listeners = null;
-  this._onabort = undefined;
-  this._dependents = null;
-  this._sources = null;
+  this[REASON] = undefined;
+  this[LISTENERS] = null;
+  this[ONABORT] = undefined;
+  this[DEPENDENTS] = null;
+  this[SOURCES] = null;
 }
 Signal.prototype = AbortSignal.prototype;
 
@@ -119,18 +133,18 @@ const signalPrototype: any = AbortSignal.prototype;
  * aborted too, then fire abort on this signal, then on each dependent.
  */
 const abortSignal = (signal: any, reason: any): void => {
-  if (signal._reason !== undefined) {
+  if (signal[REASON] !== undefined) {
     return;
   }
-  signal._reason = reason === undefined ? makeError('signal is aborted without reason', 'AbortError') : reason;
-  const dependents = signal._dependents;
+  signal[REASON] = reason === undefined ? makeError('signal is aborted without reason', 'AbortError') : reason;
+  const dependents = signal[DEPENDENTS];
   let fire: any[] | null = null;
   if (dependents !== null) {
-    signal._dependents = null;
+    signal[DEPENDENTS] = null;
     for (let i = 0; i < dependents.length; i++) {
       const dependent = dependents[i];
-      if (dependent._reason === undefined) {
-        dependent._reason = signal._reason;
+      if (dependent[REASON] === undefined) {
+        dependent[REASON] = signal[REASON];
         release(dependent);
         if (fire === null) {
           fire = [];
@@ -154,12 +168,12 @@ const abortSignal = (signal: any, reason: any): void => {
  * every finished request's signal alive.
  */
 const release = (signal: any): void => {
-  const sources = signal._sources;
+  const sources = signal[SOURCES];
   if (sources === null) {
     return;
   }
   for (let i = 0; i < sources.length; i++) {
-    const list = sources[i]._dependents;
+    const list = sources[i][DEPENDENTS];
     if (list !== null) {
       const at = list.indexOf(signal);
       if (at !== -1) {
@@ -173,7 +187,7 @@ Object.defineProperty(signalPrototype, 'aborted', {
   configurable: true,
   enumerable: true,
   get: function (this: any) {
-    return this._reason !== undefined;
+    return this[REASON] !== undefined;
   },
 });
 
@@ -181,7 +195,7 @@ Object.defineProperty(signalPrototype, 'reason', {
   configurable: true,
   enumerable: true,
   get: function (this: any) {
-    return this._reason;
+    return this[REASON];
   },
 });
 
@@ -191,7 +205,7 @@ Object.defineProperty(signalPrototype, 'reason', {
  * order it was set; later values swap in place.
  */
 function callOnabort(this: any, event: any) {
-  const handler = this._onabort;
+  const handler = this[ONABORT];
   if (typeof handler === 'function') {
     handler.call(this, event);
   }
@@ -201,22 +215,22 @@ Object.defineProperty(signalPrototype, 'onabort', {
   configurable: true,
   enumerable: true,
   get: function (this: any) {
-    return this._onabort === undefined ? null : this._onabort;
+    return this[ONABORT] === undefined ? null : this[ONABORT];
   },
   set: function (this: any, value: any) {
     const handler = typeof value === 'function' || (typeof value === 'object' && value !== null) ? value : null;
-    if (this._onabort === undefined && handler !== null) {
+    if (this[ONABORT] === undefined && handler !== null) {
       this.addEventListener('abort', callOnabort);
     }
-    if (this._onabort !== undefined || handler !== null) {
-      this._onabort = handler;
+    if (this[ONABORT] !== undefined || handler !== null) {
+      this[ONABORT] = handler;
     }
   },
 });
 
 signalPrototype.throwIfAborted = function (this: any): void {
-  if (this._reason !== undefined) {
-    throw this._reason;
+  if (this[REASON] !== undefined) {
+    throw this[REASON];
   }
 };
 
@@ -245,9 +259,9 @@ signalPrototype.addEventListener = function (this: any, type: any, callback: any
     }
   }
   const name = '' + type;
-  let list = this._listeners;
+  let list = this[LISTENERS];
   if (list === null) {
-    list = this._listeners = [];
+    list = this[LISTENERS] = [];
   }
   for (let i = 0; i < list.length; i += 3) {
     if (list[i] === name && list[i + 1] === callback && (list[i + 2] & CAPTURE) === (flags & CAPTURE)) {
@@ -265,7 +279,7 @@ signalPrototype.addEventListener = function (this: any, type: any, callback: any
 };
 
 signalPrototype.removeEventListener = function (this: any, type: any, callback: any, options?: any): void {
-  const list = this._listeners;
+  const list = this[LISTENERS];
   if (list === null) {
     return;
   }
@@ -286,7 +300,7 @@ signalPrototype.removeEventListener = function (this: any, type: any, callback: 
  * the rest still run.
  */
 signalPrototype.dispatchEvent = function (this: any, event: any): boolean {
-  const list = this._listeners;
+  const list = this[LISTENERS];
   if (event._stopped === undefined && event.target !== this) {
     setTarget(event, this);
   }
@@ -352,7 +366,7 @@ signalPrototype.dispatchEvent = function (this: any, event: any): boolean {
 
 (AbortSignal as any).abort = function (reason?: any): any {
   const signal = new (Signal as any)();
-  signal._reason = reason === undefined ? makeError('signal is aborted without reason', 'AbortError') : reason;
+  signal[REASON] = reason === undefined ? makeError('signal is aborted without reason', 'AbortError') : reason;
   return signal;
 };
 
@@ -392,7 +406,7 @@ function onTimeout(signal: any) {
   const result = new (Signal as any)();
   for (let i = 0; i < list.length; i++) {
     if (list[i].aborted) {
-      result._reason = list[i].reason;
+      result[REASON] = list[i].reason;
       return result;
     }
   }
@@ -407,18 +421,18 @@ function onTimeout(signal: any) {
       foreign.push(source);
       continue;
     }
-    const own = source._sources !== null ? source._sources : [source];
+    const own = source[SOURCES] !== null ? source[SOURCES] : [source];
     for (let j = 0; j < own.length; j++) {
       if (sources.indexOf(own[j]) === -1) {
         sources.push(own[j]);
-        if (own[j]._dependents === null) {
-          own[j]._dependents = [];
+        if (own[j][DEPENDENTS] === null) {
+          own[j][DEPENDENTS] = [];
         }
-        own[j]._dependents.push(result);
+        own[j][DEPENDENTS].push(result);
       }
     }
   }
-  result._sources = sources;
+  result[SOURCES] = sources;
   if (foreign !== null) {
     const follow = function (this: any) {
       for (let i = 0; i < foreign!.length; i++) {
@@ -436,7 +450,7 @@ function onTimeout(signal: any) {
 /* ------------------------------------------------------------ AbortController */
 
 export function AbortController(this: any) {
-  this._signal = new (Signal as any)();
+  this[SIGNAL] = new (Signal as any)();
 }
 
 const controllerPrototype: any = AbortController.prototype;
@@ -445,12 +459,12 @@ Object.defineProperty(controllerPrototype, 'signal', {
   configurable: true,
   enumerable: true,
   get: function (this: any) {
-    return this._signal;
+    return this[SIGNAL];
   },
 });
 
 controllerPrototype.abort = function (this: any, reason?: any): void {
-  abortSignal(this._signal, reason);
+  abortSignal(this[SIGNAL], reason);
 };
 
 if (typeof Symbol === 'function' && Symbol.toStringTag) {

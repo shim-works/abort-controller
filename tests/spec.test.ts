@@ -13,14 +13,7 @@ describe('bench/spec.js', () => {
     expect(failures(rows)).toEqual([]);
   });
 
-  /*
-   * Known: state lives in plain fields, so Object.keys() sees them. Hiding them
-   * takes a defineProperty per field per signal, the cost this library avoids.
-   */
-  it('passes every check against ours but the two Object.keys ones', async () => {
-    expect(failures(await run(AbortController, AbortSignal)).map((f) => f.split(':')[0])).toEqual([
-      'Object.keys(signal) is empty',
-      'Object.keys(controller) is empty',
-    ]);
+  it('passes every check against ours', async () => {
+    expect(failures(await run(AbortController, AbortSignal))).toEqual([]);
   });
 });
