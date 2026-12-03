@@ -30,83 +30,121 @@ const SIGNAL = key('signal');
 const CAPTURE = 1;
 const ONCE = 2;
 
-/**
- * DOMException where the engine can construct one (Chrome 46+, Safari 10+),
- * else an Error with the same name, as fetch polyfills reject with. Only runs
- * when a signal aborts or times out, so the try is off the hot path.
+/*
+ * What the engine can do, found out once at load: a throw per abort is costly
+ * garbage on old V8 (an Error with a stack each time).
+ *   - DOMException is constructible from Chrome 46 / Safari 10.
+ *   - A real Event's target can be pointed at the signal on newer engines.
+ *     Chrome 41 keeps event attributes on the instance and ignores
+ *     defineProperty without throwing, so the probe reads the value back.
  */
+let canConstructDOMException = false;
+try {
+  canConstructDOMException = new DOMException('', 'AbortError').name === 'AbortError';
+} catch (e) {
+  canConstructDOMException = false;
+}
+
+const setTarget = (event: any, target: any): void => {
+  Object.defineProperty(event, 'target', { value: target, configurable: true });
+  Object.defineProperty(event, 'currentTarget', { value: target, configurable: true });
+  Object.defineProperty(event, 'srcElement', { value: target, configurable: true });
+  Object.defineProperty(event, 'eventPhase', { value: 2, configurable: true });
+};
+
+let canRetargetEvent = false;
+try {
+  const probe: any = new Event('abort');
+  const target = {};
+  setTarget(probe, target);
+  canRetargetEvent = probe.target === target && probe.currentTarget === target;
+} catch (e) {
+  canRetargetEvent = false;
+}
+
+/** DOMException where constructible, else an Error with the same name and code. */
 export const makeError = (message: string, name: string): any => {
-  try {
+  if (canConstructDOMException) {
     return new DOMException(message, name);
-  } catch (e) {
-    const error: any = new Error(message);
-    error.name = name;
-    error.code = name === 'AbortError' ? 20 : name === 'TimeoutError' ? 23 : 0;
-    return error;
   }
+  const error: any = new Error(message);
+  error.name = name;
+  error.code = name === 'AbortError' ? 20 : name === 'TimeoutError' ? 23 : 0;
+  return error;
 };
 
 /*
- * The event a listener receives. A real Event where the engine lets us point
- * its target at the signal; else an object shaped like one, on Event.prototype
- * so `instanceof Event` still holds. Old Chrome kept DOM attributes on the
- * instance, non-configurable, so defineProperty can throw there.
+ * Where a real Event can't be retargeted: an object shaped like one, on
+ * Event.prototype so `instanceof Event` holds. Per-event fields only; the
+ * constants live on the prototype.
  */
-const setTarget = (event: any, target: any): boolean => {
-  try {
-    Object.defineProperty(event, 'target', { value: target, configurable: true });
-    Object.defineProperty(event, 'currentTarget', { value: target, configurable: true });
-    Object.defineProperty(event, 'srcElement', { value: target, configurable: true });
-    Object.defineProperty(event, 'eventPhase', { value: 2, configurable: true });
-    return true;
-  } catch (e) {
-    return false;
-  }
-};
-
 function PlainEvent(this: any, type: string, target: any) {
   this.type = type;
   this.target = target;
   this.currentTarget = target;
   this.srcElement = target;
-  this.eventPhase = 2;
-  this.bubbles = false;
-  this.cancelable = false;
-  this.composed = false;
-  this.defaultPrevented = false;
-  this.isTrusted = false;
-  this.cancelBubble = false;
-  this.returnValue = true;
-  this.timeStamp = new Date().getTime();
+  this.timeStamp = Date.now();
   this._stopped = false;
 }
-PlainEvent.prototype = typeof Event === 'function' ? Object.create(Event.prototype) : {};
-PlainEvent.prototype.constructor = PlainEvent;
-PlainEvent.prototype.preventDefault = function () {};
-PlainEvent.prototype.stopPropagation = function (this: any) {
-  this.cancelBubble = true;
+/*
+ * On Event.prototype only where its attributes aren't getters there (old
+ * engines keep them on the instance): assigning `target` through a getter-only
+ * accessor throws in strict code.
+ */
+const eventPrototypeHasGetters =
+  typeof Event === 'function' && Object.getOwnPropertyDescriptor(Event.prototype, 'target') !== undefined;
+const plainEventPrototype: any = (PlainEvent.prototype =
+  typeof Event === 'function' && !eventPrototypeHasGetters ? Object.create(Event.prototype) : {});
+// defineProperty, not assignment: Event.prototype has getter-only accessors for these on newer engines.
+const plainConstants: any = {
+  constructor: PlainEvent,
+  eventPhase: 2,
+  bubbles: false,
+  cancelable: false,
+  composed: false,
+  defaultPrevented: false,
+  isTrusted: false,
+  cancelBubble: false,
+  returnValue: true,
+  preventDefault: function () {},
+  stopPropagation: function (this: any) {
+    Object.defineProperty(this, 'cancelBubble', { value: true, writable: true, configurable: true });
+  },
+  stopImmediatePropagation: function (this: any) {
+    this._stopped = true;
+  },
+  composedPath: function (this: any) {
+    return [this.currentTarget];
+  },
 };
-PlainEvent.prototype.stopImmediatePropagation = function (this: any) {
-  this._stopped = true;
-};
-PlainEvent.prototype.composedPath = function (this: any) {
-  return [this.currentTarget];
-};
+for (const name in plainConstants) {
+  Object.defineProperty(plainEventPrototype, name, { value: plainConstants[name], writable: true, configurable: true });
+}
 
 const makeAbortEvent = (target: any): any => {
-  let event: any = null;
-  try {
-    event = new Event('abort');
-  } catch (e) {
-    event = typeof document !== 'undefined' && document.createEvent ? document.createEvent('Event') : null;
-    if (event !== null) {
-      event.initEvent('abort', false, false);
-    }
+  if (!canRetargetEvent) {
+    return new (PlainEvent as any)('abort', target);
   }
-  if (event !== null && setTarget(event, target)) {
-    return event;
+  const event = new Event('abort');
+  setTarget(event, target);
+  return event;
+};
+
+/*
+ * The listener list never shrinks: entries sit from 0 up, and the first
+ * undefined type marks the end. Shrinking `length` lets V8 trim the backing
+ * store, and the next add regrows it: a fresh copy each time a long-lived
+ * signal (a page-wide one passed to every fetch) gains and loses listeners.
+ * splice() is out too: it returns an array of what it removed.
+ */
+const removeEntry = (list: any[], at: number): void => {
+  let i = at + 3;
+  for (; i < list.length && list[i] !== undefined; i++) {
+    list[i - 3] = list[i];
   }
-  return new (PlainEvent as any)('abort', target);
+  list[i - 3] = undefined;
+  list[i - 2] = undefined;
+  list[i - 1] = undefined;
 };
 
 /* ---------------------------------------------------------------- AbortSignal */
@@ -177,7 +215,10 @@ const release = (signal: any): void => {
     if (list !== null) {
       const at = list.indexOf(signal);
       if (at !== -1) {
-        list.splice(at, 1);
+        for (let j = at + 1; j < list.length; j++) {
+          list[j - 1] = list[j];
+        }
+        list.length = list.length - 1;
       }
     }
   }
@@ -259,16 +300,24 @@ signalPrototype.addEventListener = function (this: any, type: any, callback: any
     }
   }
   const name = '' + type;
-  let list = this[LISTENERS];
+  const list = this[LISTENERS];
   if (list === null) {
-    list = this[LISTENERS] = [];
-  }
-  for (let i = 0; i < list.length; i += 3) {
-    if (list[i] === name && list[i + 1] === callback && (list[i + 2] & CAPTURE) === (flags & CAPTURE)) {
-      return;
+    this[LISTENERS] = [name, callback, flags];
+  } else {
+    let i = 0;
+    for (; i < list.length && list[i] !== undefined; i += 3) {
+      if (list[i] === name && list[i + 1] === callback && (list[i + 2] & CAPTURE) === (flags & CAPTURE)) {
+        return;
+      }
+    }
+    if (i < list.length) {
+      list[i] = name;
+      list[i + 1] = callback;
+      list[i + 2] = flags;
+    } else {
+      list.push(name, callback, flags);
     }
   }
-  list.push(name, callback, flags);
   if (removeOn !== null) {
     const target = this;
     const capture = (flags & CAPTURE) !== 0;
@@ -285,9 +334,9 @@ signalPrototype.removeEventListener = function (this: any, type: any, callback: 
   }
   const capture = options === true || (typeof options === 'object' && options !== null && !!options.capture) ? CAPTURE : 0;
   const name = '' + type;
-  for (let i = 0; i < list.length; i += 3) {
+  for (let i = 0; i < list.length && list[i] !== undefined; i += 3) {
     if (list[i] === name && list[i + 1] === callback && (list[i + 2] & CAPTURE) === capture) {
-      list.splice(i, 3);
+      removeEntry(list, i);
       return;
     }
   }
@@ -299,19 +348,45 @@ signalPrototype.removeEventListener = function (this: any, type: any, callback: 
  * A throwing listener is reported (rethrown on a timer, to window.onerror) and
  * the rest still run.
  */
+/** Call one listener. A throw is reported (rethrown on a timer, to window.onerror); the rest still run. */
+const invoke = (target: any, callback: any, event: any): void => {
+  try {
+    if (typeof callback === 'function') {
+      callback.call(target, event);
+    } else if (typeof callback.handleEvent === 'function') {
+      callback.handleEvent(event);
+    }
+  } catch (error) {
+    setTimeout(function () {
+      throw error;
+    }, 0);
+  }
+};
+
 signalPrototype.dispatchEvent = function (this: any, event: any): boolean {
   const list = this[LISTENERS];
-  if (event._stopped === undefined && event.target !== this) {
+  if (event._stopped === undefined && event.target !== this && canRetargetEvent) {
     setTarget(event, this);
   }
-  if (list === null || list.length === 0) {
+  if (list === null || list[0] === undefined) {
+    return !event.defaultPrevented;
+  }
+  // One listener, the common case (fetch's): no snapshot, no wrapper.
+  if (list.length === 3 || list[3] === undefined) {
+    if (list[0] === event.type) {
+      const callback = list[1];
+      if ((list[2] & ONCE) !== 0) {
+        removeEntry(list, 0);
+      }
+      invoke(this, callback, event);
+    }
     return !event.defaultPrevented;
   }
   const snapshot = list.slice();
   const type = event.type;
   let stopped = false;
   const ownStop = event.stopImmediatePropagation;
-  if (event._stopped === undefined) {
+  if (event._stopped === undefined && canRetargetEvent) {
     try {
       Object.defineProperty(event, 'stopImmediatePropagation', {
         configurable: true,
@@ -325,13 +400,13 @@ signalPrototype.dispatchEvent = function (this: any, event: any): boolean {
     }
   }
   for (let phase = CAPTURE; phase >= 0 && !stopped; phase--) {
-    for (let i = 0; i < snapshot.length && !stopped; i += 3) {
+    for (let i = 0; i < snapshot.length && snapshot[i] !== undefined && !stopped; i += 3) {
       if (snapshot[i] !== type || (snapshot[i + 2] & CAPTURE) !== phase) {
         continue;
       }
       const callback = snapshot[i + 1];
       let live = -1;
-      for (let j = 0; j < list.length; j += 3) {
+      for (let j = 0; j < list.length && list[j] !== undefined; j += 3) {
         if (list[j] === type && list[j + 1] === callback && list[j + 2] === snapshot[i + 2]) {
           live = j;
           break;
@@ -341,19 +416,9 @@ signalPrototype.dispatchEvent = function (this: any, event: any): boolean {
         continue;
       }
       if ((snapshot[i + 2] & ONCE) !== 0) {
-        list.splice(live, 3);
+        removeEntry(list, live);
       }
-      try {
-        if (typeof callback === 'function') {
-          callback.call(this, event);
-        } else if (typeof callback.handleEvent === 'function') {
-          callback.handleEvent(event);
-        }
-      } catch (error) {
-        setTimeout(function () {
-          throw error;
-        }, 0);
-      }
+      invoke(this, callback, event);
       if (event._stopped === true) {
         stopped = true;
       }
