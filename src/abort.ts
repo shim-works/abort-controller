@@ -181,7 +181,7 @@ const abortSignal = (signal: any, reason: any): void => {
     signal[DEPENDENTS] = null;
     for (let i = 0; i < dependents.length; i++) {
       const dependent = dependents[i];
-      if (dependent[REASON] === undefined) {
+      if (dependent !== null && dependent[REASON] === undefined) {
         dependent[REASON] = signal[REASON];
         release(dependent);
         if (fire === null) {
@@ -210,18 +210,51 @@ const release = (signal: any): void => {
   if (sources === null) {
     return;
   }
-  for (let i = 0; i < sources.length; i++) {
+  signal[SOURCES] = null;
+  for (let i = 0; i < sources.length; i += 2) {
     const list = sources[i][DEPENDENTS];
-    if (list !== null) {
-      const at = list.indexOf(signal);
-      if (at !== -1) {
-        for (let j = at + 1; j < list.length; j++) {
-          list[j - 1] = list[j];
-        }
-        list.length = list.length - 1;
-      }
+    const at = sources[i + 1];
+    if (list !== null && list[at] === signal) {
+      list[at] = null;
     }
   }
+};
+
+/*
+ * Add `dependent` to `source`'s dependents and return its slot. A released
+ * dependent leaves a null (O(1), no scan), and the list is compacted when its
+ * length reaches a power of two from 16 up, so the scan is paid once per
+ * doubling. Moved dependents get their slot rewritten in their SOURCES pairs.
+ */
+const addDependent = (source: any, dependent: any): number => {
+  const list = source[DEPENDENTS];
+  if (list === null) {
+    source[DEPENDENTS] = [dependent];
+    return 0;
+  }
+  const length = list.length;
+  if (length >= 16 && (length & (length - 1)) === 0) {
+    let write = 0;
+    for (let read = 0; read < length; read++) {
+      const moved = list[read];
+      if (moved === null) {
+        continue;
+      }
+      if (write !== read) {
+        list[write] = moved;
+        const pairs = moved[SOURCES];
+        for (let k = 0; k < pairs.length; k += 2) {
+          if (pairs[k] === source) {
+            pairs[k + 1] = write;
+          }
+        }
+      }
+      write++;
+    }
+    list.length = write;
+  }
+  list.push(dependent);
+  return list.length - 1;
 };
 
 Object.defineProperty(signalPrototype, 'aborted', {
@@ -475,7 +508,9 @@ function onTimeout(signal: any) {
       return result;
     }
   }
+  // [source, slot, source, slot, ...]: the slot is where this result sits in that source's dependents.
   const sources: any[] = [];
+  result[SOURCES] = sources;
   let foreign: any[] | null = null;
   for (let i = 0; i < list.length; i++) {
     const source = list[i];
@@ -486,18 +521,19 @@ function onTimeout(signal: any) {
       foreign.push(source);
       continue;
     }
-    const own = source[SOURCES] !== null ? source[SOURCES] : [source];
-    for (let j = 0; j < own.length; j++) {
+    const own = source[SOURCES];
+    if (own === null) {
+      if (sources.indexOf(source) === -1) {
+        sources.push(source, addDependent(source, result));
+      }
+      continue;
+    }
+    for (let j = 0; j < own.length; j += 2) {
       if (sources.indexOf(own[j]) === -1) {
-        sources.push(own[j]);
-        if (own[j][DEPENDENTS] === null) {
-          own[j][DEPENDENTS] = [];
-        }
-        own[j][DEPENDENTS].push(result);
+        sources.push(own[j], addDependent(own[j], result));
       }
     }
   }
-  result[SOURCES] = sources;
   if (foreign !== null) {
     const follow = function (this: any) {
       for (let i = 0; i < foreign!.length; i++) {
