@@ -30,9 +30,13 @@ const ONABORT: any = hasSymbol ? Symbol('onabort') : '_onabort';
 const DEPENDENTS: any = hasSymbol ? Symbol('dependents') : '_dependents';
 const SOURCES: any = hasSymbol ? Symbol('sources') : '_sources';
 const SIGNAL: any = hasSymbol ? Symbol('signal') : '_signal';
+// Only on a signal that was given { signal } listeners: [type, callback, capture, removeOn, remover, ...].
+const REMOVERS: any = hasSymbol ? Symbol('removers') : '_removers';
 
 const CAPTURE = 1;
 const ONCE = 2;
+// The listener was added with { signal }: removing it also takes its remover off that signal.
+const HAS_REMOVER = 4;
 
 /*
  * What the engine can do, found out once at load: a throw per abort is costly
@@ -272,11 +276,12 @@ signalPrototype.addEventListener = function (this: any, type: any, callback: any
     if (options.once) {
       flags = flags | ONCE;
     }
-    if (options.signal !== undefined) {
+    if (options.signal !== undefined && options.signal !== null) {
       removeOn = options.signal;
       if (removeOn.aborted) {
         return;
       }
+      flags = flags | HAS_REMOVER;
     }
   }
   const name = '' + type;
@@ -298,12 +303,23 @@ signalPrototype.addEventListener = function (this: any, type: any, callback: any
       list.push(name, callback, flags);
     }
   }
+  /*
+   * { signal }: a remover on that signal takes the listener off when it aborts.
+   * The remover is kept here so removing the listener by hand takes it off
+   * too; otherwise a long-lived signal would collect one dead remover per call.
+   */
   if (removeOn !== null) {
     const target = this;
     const capture = (flags & CAPTURE) !== 0;
-    removeOn.addEventListener('abort', function () {
+    const remover = function () {
       target.removeEventListener(name, callback, capture);
-    });
+    };
+    let removers = this[REMOVERS];
+    if (removers === undefined) {
+      removers = this[REMOVERS] = [];
+    }
+    removers.push(name, callback, flags & CAPTURE, removeOn, remover);
+    removeOn.addEventListener('abort', remover);
   }
 };
 
@@ -316,6 +332,7 @@ signalPrototype.removeEventListener = function (this: any, type: any, callback: 
   const name = '' + type;
   for (let at = 0; at < list.length && list[at] !== undefined; at += 3) {
     if (list[at] === name && list[at + 1] === callback && (list[at + 2] & CAPTURE) === capture) {
+      const flags = list[at + 2];
       let i = at + 3;
       for (; i < list.length && list[i] !== undefined; i++) {
         list[i - 3] = list[i];
@@ -323,6 +340,19 @@ signalPrototype.removeEventListener = function (this: any, type: any, callback: 
       list[i - 3] = undefined;
       list[i - 2] = undefined;
       list[i - 1] = undefined;
+      if ((flags & HAS_REMOVER) !== 0) {
+        const removers = this[REMOVERS];
+        for (let r = 0; r < removers.length; r += 5) {
+          if (removers[r] === name && removers[r + 1] === callback && removers[r + 2] === capture) {
+            removers[r + 3].removeEventListener('abort', removers[r + 4]);
+            for (let k = r + 5; k < removers.length; k++) {
+              removers[k - 5] = removers[k];
+            }
+            removers.length = removers.length - 5;
+            break;
+          }
+        }
+      }
       return;
     }
   }
@@ -349,7 +379,9 @@ signalPrototype.dispatchEvent = function (this: any, event: any): boolean {
   if (list.length === 3 || list[3] === undefined) {
     if (list[0] === event.type) {
       const callback = list[1];
-      if ((list[2] & ONCE) !== 0) {
+      if ((list[2] & HAS_REMOVER) !== 0 && (list[2] & ONCE) !== 0) {
+        this.removeEventListener(list[0], callback, (list[2] & CAPTURE) !== 0);
+      } else if ((list[2] & ONCE) !== 0) {
         list[0] = undefined;
         list[1] = undefined;
         list[2] = undefined;
@@ -401,7 +433,9 @@ signalPrototype.dispatchEvent = function (this: any, event: any): boolean {
       if (live === -1) {
         continue;
       }
-      if ((snapshot[i + 2] & ONCE) !== 0) {
+      if ((snapshot[i + 2] & HAS_REMOVER) !== 0 && (snapshot[i + 2] & ONCE) !== 0) {
+        this.removeEventListener(type, callback, (snapshot[i + 2] & CAPTURE) !== 0);
+      } else if ((snapshot[i + 2] & ONCE) !== 0) {
         let k = live + 3;
         for (; k < list.length && list[k] !== undefined; k++) {
           list[k - 3] = list[k];
