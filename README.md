@@ -180,7 +180,7 @@ Using it with a fetch polyfill: [`@shim-works/fetch`](https://github.com/shim-wo
 | `fetch` abort on Chrome 42–65 (native `fetch`) | ✅ | ❌ | ✅ |
 | Spec checks passed (LG webOS 3.5 TV) | 30 | 28 | **48** |
 
-<sub>*From the 48 checks in [`bench/spec.js`](bench/spec.js), ported from web-platform-tests, run on Chromium 41 and 100 in the emulator and on the TV.*</sub>
+<sub>*From the 48 checks in [`tests/spec.js`](tests/spec.js), ported from web-platform-tests, run on Chromium 41 and 100 in the emulator and on the TV.*</sub>
 
 **Not tested:** Safari 7.0 and older, and real Safari 7.1–12 hardware (WebKit was checked in Playwright only).
 
@@ -193,15 +193,6 @@ Using it with a fetch polyfill: [`@shim-works/fetch`](https://github.com/shim-wo
 - **Unit tests:** `npm test`. Real browsers (Playwright Chromium + WebKit): the 48 spec checks, listener teardown, `any()`, install over a native pair, a Web Worker, and native-`fetch` wrapping.
 - **Old engines:** an emulator runs real Chromium builds from 41 up, a fresh browser per job, 64 MB heap, 80% of one core, with V8's GC log lined up with the page's marks.
 - **A real TV:** the shimworks test site runs the spec checks and the four benchmarks with a remote (see [Hardware Validation](#-hardware-validation)).
-
-```sh
-npm run bench:vendor && npm run bench:serve          # http://localhost:8098/agentic-test
-# from the emulator:
-node scripts/crawl.js --base http://localhost:8098 \
-  --libs ours,abortcontroller-polyfill,abort-controller \
-  --tests verify,churn,abort,any,listeners \
-  --out <your results folder>
-```
 
 The built files are checked to load and install with no `Symbol` (as on Safari 7.1/8) by `scripts/check-no-symbol.mjs`.
 

@@ -2,8 +2,8 @@ import { defineConfig } from 'vitest/config';
 
 /**
  * Real browsers, as fetch and spackle: Playwright Chromium and WebKit. Neither
- * reaches the Chrome 38 / Safari 7.1 floor; the emulator bench (bench/) covers
- * old engines with the same bench/spec.js.
+ * reaches the Chrome 38 / Safari 7.1 floor; an emulator bench (kept private)
+ * covers old engines with the same tests/spec.js.
  */
 export default defineConfig({
   test: {
