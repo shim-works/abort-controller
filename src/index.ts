@@ -24,7 +24,8 @@
 import { AbortController, AbortSignal } from './abort.js';
 import { define, defineGetter } from './define.js';
 
-const scope: any = self;
+// Node (server rendering, test runners) has no self: use its global, where a current Node has nothing to fill.
+const scope: any = typeof self !== 'undefined' ? self : globalThis;
 const NativeController = scope.AbortController;
 const NativeSignal = scope.AbortSignal;
 
