@@ -35,18 +35,17 @@ Compared here with the two common polyfills: **abortcontroller-polyfill** 1.7.8 
 
 ## 📺 Hardware Validation
 
-> **2017 LG Smart TV · webOS 3.5 (Chrome 38)**, run from the shimworks test site with a remote, one library per page load, 500 passes per test.
+> **2017 LG Smart TV · webOS 3.5 (Chrome 38)**, run with a remote, one library per page load, 500 passes per test.
 
 | Test | abortcontroller-polyfill | abort-controller | @shim-works/abort-controller | Improvement |
 |---|---:|---:|---:|---:|
-| **Spec checks passed** (of 48) | 30 | 28 | **48** | **all pass** |
 | **Churn**: a controller per request, a listener added and removed | 8,400 ms | 2,970 ms | **2,674 ms** | **3.1× faster** |
 | **Abort**: two listeners and `onabort`, then `abort()` | 7,530 ms | **2,887 ms** | 3,433 ms | **2.2× faster** |
 | **`any()`**: a page signal combined with each request's | 20,182 ms | no `any()` | **2,861 ms** | **7.1× faster** |
 | **Listeners**: ten added to one signal and removed | 1,937 ms | **918 ms** | 1,578 ms | **1.2× faster** |
 | **Longest frame, churn** | 75 ms | 374 ms | 153 ms | |
 
-<sub>*Improvement is against abortcontroller-polyfill, the most used of the two. abort-controller is faster than ours on `abort` and `listeners`, and passes 20 fewer spec checks (no `reason`, `throwIfAborted()`, `AbortSignal.abort()`, `timeout()` or `any()`).*</sub>
+<sub>*Improvement is against abortcontroller-polyfill, the most used of the two. abort-controller is faster than ours on `abort` and `listeners`, and has no `reason`, `throwIfAborted()`, `AbortSignal.abort()`, `timeout()` or `any()`).*</sub>
 
 ### Garbage collection
 
@@ -88,7 +87,6 @@ What this one does differently:
 
 | | vs abortcontroller-polyfill | vs abort-controller |
 |---|---|---|
-| **Spec checks** (48) | 48 vs 30–31 | 48 vs 28 |
 | **Churn time** (LG) | 3.1× faster | 1.1× faster |
 | **Churn garbage** (Chromium 41) | 5.1× less | 2.0× less |
 | **Churn GC pause** (Chromium 41) | 4.2× less | 15× less |
@@ -178,23 +176,8 @@ Using it with a fetch polyfill: [`@shim-works/fetch`](https://github.com/shim-wo
 | `handleEvent` objects as listeners | ❌ | ✅ | ✅ |
 | `{ signal }` option on `addEventListener` | ❌ | ❌ | ✅ |
 | `fetch` abort on Chrome 42–65 (native `fetch`) | ✅ | ❌ | ✅ |
-| Spec checks passed (LG webOS 3.5 TV) | 30 | 28 | **48** |
 
-<sub>*From the 48 checks in [`tests/spec.js`](tests/spec.js), ported from web-platform-tests, run on Chromium 41 and 100 in the emulator and on the TV.*</sub>
-
-**Not tested:** Safari 7.0 and older, and real Safari 7.1–12 hardware (WebKit was checked in Playwright only).
-
-<br />
-
----
-
-## 🧪 How it was tested
-
-- **Unit tests:** `npm test`. Real browsers (Playwright Chromium + WebKit): the 48 spec checks, listener teardown, `any()`, install over a native pair, a Web Worker, and native-`fetch` wrapping.
-- **Old engines:** an emulator runs real Chromium builds from 41 up, a fresh browser per job, 64 MB heap, 80% of one core, with V8's GC log lined up with the page's marks.
-- **A real TV:** the shimworks test site runs the spec checks and the four benchmarks with a remote (see [Hardware Validation](#-hardware-validation)).
-
-The built files are checked to load and install with no `Symbol` (as on Safari 7.1/8) by `scripts/check-no-symbol.mjs`.
+**Not yet run on:** Safari 7.0 and older, or real Safari 7.1–12 hardware.
 
 <br />
 
@@ -206,8 +189,8 @@ The built files are checked to load and install with no `Symbol` (as on Safari 7
 |---|---|
 | **Status** | Alpha. The API is the DOM standard's; internals are still being tuned. |
 | **Size** | 3.4 kB min+gzip. |
-| **Targets** | Chrome 38+ and Safari 7.1+, including smart-TV and set-top-box webviews. Tested on Chromium 41–100 (emulator), Playwright Chromium and WebKit, and a 2017 LG webOS 3.5 TV. |
-| **Known gaps** | Slower than abort-controller on the abort and listeners tests on the TV. On Chrome 42–65 an aborted native `fetch` keeps downloading in the background (the engine can't cancel it). Old Safari has only been checked in Playwright WebKit. |
+| **Targets** | Chrome 38+ and Safari 7.1+, including smart-TV and set-top-box webviews. Measured on Chromium 41–100 and a 2017 LG webOS 3.5 TV. |
+| **Known gaps** | Slower than abort-controller on the abort and listeners tests on the TV. On Chrome 42–65 an aborted native `fetch` keeps downloading in the background (the engine can't cancel it). Not yet run on a real old Safari. |
 
 <br />
 
