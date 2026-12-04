@@ -12,6 +12,7 @@ First public alpha. Tested on Chromium 41–100 (emulator), Playwright Chromium 
 - any() dependents are released in O(1) and compacted once per doubling: Chromium 41 any() 4,687 ms to 1,545 ms.
 - Spackle's island rule: no module-level helpers but the three listed (with measurements) in scripts/check-source.mjs; lint and a no-Symbol floor check run on every build.
 - Installs on `self`, so it works in a Web Worker as on the page.
+- The fetch wrapper (Chrome 42–65) rejects an already-aborted signal a microtask later, not synchronously: a promise rejected before it has a handler froze Chromium 41.
 - On Chrome 66–97 (a native pair without `reason`), `abort(reason)` keeps the reason and `reason` reads it back; `AbortSignal.any()` accepts any iterable.
 - Chrome 42–65 (native `fetch`, no `AbortController`): the engine's `fetch` and `Request` are wrapped so aborting rejects, as abortcontroller-polyfill does. The download itself can't be cancelled there.
 - `{ signal }` on `addEventListener` removes the listener when that signal aborts, and lets go of it once removed by hand.
