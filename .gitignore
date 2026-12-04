@@ -3,3 +3,6 @@
 .DS_Store
 /bench/vendor/
 *.tgz
+
+# Benchmark raw data: kept private, not published.
+/results/

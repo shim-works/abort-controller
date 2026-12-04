@@ -35,7 +35,7 @@ Compared here with the two common polyfills: **abortcontroller-polyfill** 1.7.8 
 
 ## 📺 Hardware Validation
 
-> **2017 LG Smart TV · webOS 3.5 (Chrome 38)**, run from the shimworks test site with a remote, one library per page load, 500 passes per test. Raw data: [`results/device/2026-12-03-lg-webos35-chrome38-run3.json`](results/device/2026-12-03-lg-webos35-chrome38-run3.json).
+> **2017 LG Smart TV · webOS 3.5 (Chrome 38)**, run from the shimworks test site with a remote, one library per page load, 500 passes per test.
 
 | Test | abortcontroller-polyfill | abort-controller | @shim-works/abort-controller | Improvement |
 |---|---:|---:|---:|---:|
@@ -106,8 +106,6 @@ What this one does differently:
 | Runs | Two per test, library order swapped (medians) |
 | GC measurement | V8's own `--trace-gc` log |
 | Natives | `AbortController` and `AbortSignal` deleted first, so every engine runs the polyfill |
-
-Raw data: [`results/agentic/`](results/agentic/) and [`results/device/`](results/device/).
 
 <br />
 
@@ -202,7 +200,7 @@ npm run bench:vendor && npm run bench:serve          # http://localhost:8098/age
 node scripts/crawl.js --base http://localhost:8098 \
   --libs ours,abortcontroller-polyfill,abort-controller \
   --tests verify,churn,abort,any,listeners \
-  --out <repo>/results/agentic/<date>
+  --out <your results folder>
 ```
 
 The built files are checked to load and install with no `Symbol` (as on Safari 7.1/8) by `scripts/check-no-symbol.mjs`.
