@@ -1,201 +1,84 @@
 <h1 align="center">⬆️<br />@shim-works/abort-controller</h1>
 
-<p align="center"><strong>An AbortController polyfill for weak hardware.</strong></p>
+<p align="center"><strong>Cancel requests without feeding the garbage collector.</strong></p>
 
 <p align="center">
-  <code>AbortController</code> and <code>AbortSignal</code>, the whole current spec, built for smart TVs, set-top boxes and other resource-constrained devices.
-  Chrome 38+ / Safari 7.1+. No dependencies, no other polyfill required.
+  <code>AbortController</code> and <code>AbortSignal</code>, the whole current spec, built for smart TVs, set-top boxes and other hardware that's past its prime.
+  Chrome 38+ / Safari 7.1+. No dependencies.
 </p>
 
 <p align="center">
-  <a href="https://www.npmjs.com/package/@shim-works/abort-controller"><strong>npm</strong></a> &nbsp;·&nbsp;
-  <a href="https://github.com/shim-works/abort-controller">GitHub</a>
-</p>
-
-<p align="center">
-  <a href="#-installation">Install</a> &nbsp;·&nbsp;
-  <a href="#-hardware-validation">Real TV</a> &nbsp;·&nbsp;
-  <a href="#-benchmarks">Benchmarks</a> &nbsp;·&nbsp;
-  <a href="#-feature-support">Features</a> &nbsp;·&nbsp;
-  <a href="#%EF%B8%8F-migrating">Migrate</a> &nbsp;·&nbsp;
-  <a href="#-project-status--notes">Status</a>
+  <strong>3.1× faster</strong> than abortcontroller-polyfill on Chrome 38 &nbsp;·&nbsp; <strong>7.1× faster</strong> <code>any()</code> &nbsp;·&nbsp; <strong>5× less</strong> garbage under stress (Chromium 41)
 </p>
 
 <br />
 
-`AbortController` arrived in Chrome 66 and Safari 12.1. TVs sold up to 2018 run older engines: an LG on webOS 3.5 runs Chrome 38. A TV app makes a controller for almost every request, so a polyfill's per-controller cost is paid constantly.
+Most apps make a controller for almost every request, and most are never aborted. So what matters is what an unused controller costs, and on old engines that cost is garbage.
 
-`@shim-works/abort-controller` gives those engines the full API, including `reason`, `throwIfAborted()`, `AbortSignal.timeout()` and `AbortSignal.any()`, with the `EventTarget` side built in. Where the engine has its own pair, it only adds what's missing.
-
-Compared here with the two common polyfills: **abortcontroller-polyfill** 1.7.8 and **abort-controller** 3.0.0.
-
-<br />
+`@shim-works/abort-controller` makes two plain objects per controller, with no closures and no per-listener records, and still covers `reason`, `throwIfAborted()`, `AbortSignal.timeout()` and `AbortSignal.any()`.
 
 ---
 
-## 📺 Hardware Validation
-
-> **2017 LG Smart TV · webOS 3.5 (Chrome 38)**, run with a remote, one library per page load, 500 passes per test.
-
-| Test | abortcontroller-polyfill | abort-controller | @shim-works/abort-controller | Improvement |
-|---|---:|---:|---:|---:|
-| **Churn**: a controller per request, a listener added and removed | 8,400 ms | 2,970 ms | **2,674 ms** | **3.1× faster** |
-| **Abort**: two listeners and `onabort`, then `abort()` | 7,530 ms | **2,887 ms** | 3,433 ms | **2.2× faster** |
-| **`any()`**: a page signal combined with each request's | 20,182 ms | no `any()` | **2,861 ms** | **7.1× faster** |
-| **Listeners**: ten added to one signal and removed | 1,937 ms | **918 ms** | 1,578 ms | **1.2× faster** |
-| **Longest frame, churn** | 75 ms | 374 ms | 153 ms | |
-
-<sub>*Improvement is against abortcontroller-polyfill, the most used of the two. abort-controller is faster than ours on `abort` and `listeners`, and has no `reason`, `throwIfAborted()`, `AbortSignal.abort()`, `timeout()` or `any()`).*</sub>
-
-### Garbage collection
-
-The TV can't report garbage, so it's measured on the closest engine we can instrument: Chromium 41, with V8's own GC log (2,000 passes, median of two runs).
-
-| Test | Metric | abortcontroller-polyfill | abort-controller | @shim-works/abort-controller |
-|---|---|---:|---:|---:|
-| **Churn** | Garbage | 581 MB | 229 MB | **114 MB** |
-| | GC pause | 147 ms | 543 ms | **35 ms** |
-| **Abort** | Garbage | 341 MB | **71 MB** | 146 MB |
-| | GC pause | 313 ms | 252 ms | **45 ms** |
-| **Listeners** | Garbage | 150 MB | 119 MB | 120 MB |
-| | GC pause | 26 ms | 31 ms | 26 ms |
-
-Churn is the case a TV app pays for on every request: **5.1× less garbage and 4.2× shorter GC pauses** than abortcontroller-polyfill. Aborting is rarer; there abort-controller makes less garbage than ours, because it builds less for each event.
-
-<br />
-
----
-
-## 🤔 Why @shim-works/abort-controller?
-
-- **abortcontroller-polyfill** covers most of the API, but builds more per controller and per event, misses parts of the event model (duplicate listeners run twice, `handleEvent` objects aren't called, `{ signal }` on `addEventListener` is ignored), and its `any()` is slow on old engines.
-- **abort-controller** is lean, but predates `reason`, `throwIfAborted()`, `AbortSignal.abort()`, `timeout()` and `any()`.
-
-What this one does differently:
-
-- **Fields on the object, methods on the prototype.** A controller and its signal are two objects; nothing per instance is a closure.
-- **The listener list is a flat array that never shrinks**, walked without a copy when there's one listener, and never `splice()`d. On Chromium 41 that took churn garbage from 267 MB to 112 MB during development.
-- **`any()` releases its dependents in O(1)** and compacts only when the list doubles.
-- **Engine quirks are probed once at load**: whether a real `Event` can be pointed at the signal (not on Chrome 41, which gets a plain event object), whether `DOMException` is constructible.
-- **Chrome 42–65 have `fetch` but no `AbortController`.** There, the engine's `fetch` and `Request` are wrapped so aborting rejects, as abortcontroller-polyfill does. The engine can't cancel its own request, so the download finishes in the background and is discarded.
-
-<br />
-
----
-
-## 📊 Benchmarks
-
-| | vs abortcontroller-polyfill | vs abort-controller |
-|---|---|---|
-| **Churn time** (LG) | 3.1× faster | 1.1× faster |
-| **Churn garbage** (Chromium 41) | 5.1× less | 2.0× less |
-| **Churn GC pause** (Chromium 41) | 4.2× less | 15× less |
-| **`any()` time** (LG) | 7.1× faster | no `any()` |
-| **Abort time** (LG) | 2.2× faster | 1.2× slower |
-| **Listeners time** (LG) | 1.2× faster | 1.7× slower |
-
-### Benchmark methodology
-
-| Setting | Value |
-|---|---|
-| Real device | 2017 LG webOS 3.5 TV (Chrome 38), 500 passes, one library per page load |
-| Emulator | Real Chromium 41, 50, 61 and 100, a fresh browser per job |
-| Heap / CPU | 64 MB, 80% of one core |
-| Runs | Two per test, library order swapped (medians) |
-| GC measurement | V8's own `--trace-gc` log |
-| Natives | `AbortController` and `AbortSignal` deleted first, so every engine runs the polyfill |
-
-<br />
-
----
-
-## 📥 Installation
+## Install
 
 ```sh
 npm install @shim-works/abort-controller
 ```
 
-Import it once, **first**, in your app's entry file:
+Import it first in your entry file. Where the engine has no `AbortController`, it installs the pair. Where it has one, it never replaces it; it only adds what's missing:
 
 ```js
 import '@shim-works/abort-controller';
 import App from './App';
 ```
 
-On an engine with no `AbortController` it installs `AbortController` and `AbortSignal` on `self` (the page, or a Web Worker). On an engine that has them it never replaces them; it only adds what's missing: `reason` and `abort(reason)` (Chrome < 98), `AbortSignal.abort()` (< 93), `throwIfAborted()` (< 100), `AbortSignal.timeout()` (< 103) and `AbortSignal.any()` (< 116).
+Rather not touch globals? `import { AbortController, AbortSignal } from '@shim-works/abort-controller/ponyfill'`. No bundler? `dist/index.global.js` drops straight into a `<script>` tag.
 
-Want the classes without touching globals?
+## The numbers
 
-```js
-import { AbortController, AbortSignal } from '@shim-works/abort-controller/ponyfill';
-```
+### On a real 2017 LG Smart TV (webOS 3.5 / Chrome 38, 500 passes)
 
-No bundler? `dist/index.global.js` is an ES5 script for a `<script>` tag.
+| Workload | abortcontroller-polyfill | abort-controller | @shim-works/abort-controller | vs abortcontroller-polyfill |
+|---|---:|---:|---:|---:|
+| Churn: a controller per request | 8,400 ms | 2,970 ms | **2,674 ms** | **3.1× faster** |
+| `any()`: a page signal plus each request's | 20,182 ms | no `any()` | **2,861 ms** | **7.1× faster** |
+| Abort: two listeners and `onabort` | 7,530 ms | **2,887 ms** | 3,433 ms | **2.2× faster** |
+| Listeners: ten added and removed | 1,937 ms | **918 ms** | 1,578 ms | **1.2× faster** |
 
-<br />
+<sub>abort-controller is faster on abort and listeners, and has no `reason`, `throwIfAborted()`, `AbortSignal.abort()`, `timeout()` or `any()`.</sub>
 
----
+### Stress test on Chromium 41 (emulator, 2,000 passes)
 
-## ⚙️ Migrating
+Controllers made and dropped back to back, to show what each library costs the garbage collector.
 
-Run one AbortController polyfill, not two: whichever loads last installs its own.
+| Churn | abortcontroller-polyfill | abort-controller | @shim-works/abort-controller | Result |
+|---|---:|---:|---:|---|
+| JS garbage allocated | 581 MB | 229 MB | **114 MB** | **5.1× less** than abortcontroller-polyfill, **2× less** than abort-controller |
+| GC pause time | 147 ms | 543 ms | **35 ms** | **4.2× less** than abortcontroller-polyfill, **15× less** than abort-controller |
+
+### What you get
+
+| | abortcontroller-polyfill | abort-controller | @shim-works/abort-controller |
+|---|:---:|:---:|:---:|
+| `abort()`, `aborted`, `onabort`, `abort` event | ✅ | ✅ | ✅ |
+| `reason`, `abort(reason)`, `throwIfAborted()` | ✅ | ❌ | ✅ |
+| `AbortSignal.abort()` | ❌ | ❌ | ✅ |
+| `AbortSignal.timeout()`, `AbortSignal.any()` | ✅ | ❌ | ✅ |
+| A duplicate listener added once, `handleEvent` objects | ❌ | ✅ | ✅ |
+| `{ signal }` option on `addEventListener` | ❌ | ❌ | ✅ |
+| Aborts the native `fetch` on Chrome 42–65 | ✅ | ❌ | ✅ |
+
+## Migrating
+
+One line. Swap it in, and don't load two AbortController polyfills at once:
 
 ```diff
 - import 'abortcontroller-polyfill/dist/abortcontroller-polyfill-only';
 + import '@shim-works/abort-controller';
 ```
 
-```diff
-- import 'abort-controller/polyfill';
-+ import '@shim-works/abort-controller';
-```
+A duplicate listener now runs once, as the spec says. On Chrome 42–65 an aborted native `fetch` rejects straight away, but the engine can't cancel it, so the download finishes in the background.
 
-What you might notice, from either:
+## Status
 
-- A duplicate listener is added once, and `{ signal }` on `addEventListener` removes it, as the spec says. Code that relied on a listener running twice will see it run once.
-- `abort()` with no reason sets `reason` to an `AbortError` (a `DOMException` where the engine can construct one).
-- `new AbortSignal()` throws `TypeError`, as the spec.
-
-Using it with a fetch polyfill: [`@shim-works/fetch`](https://github.com/shim-works/fetch) and whatwg-fetch both honour its signals. Load the AbortController polyfill first.
-
-<br />
-
----
-
-## 🧩 Feature support
-
-| | abortcontroller-polyfill | abort-controller | @shim-works/abort-controller |
-|---|:---:|:---:|:---:|
-| `abort()`, `aborted`, `onabort`, `abort` event | ✅ | ✅ | ✅ |
-| `reason`, `abort(reason)` | ✅ | ❌ | ✅ |
-| `throwIfAborted()` | ✅ | ❌ | ✅ |
-| `AbortSignal.abort()` | ❌ | ❌ | ✅ |
-| `AbortSignal.timeout()` | ✅ | ❌ | ✅ |
-| `AbortSignal.any()` | ✅ | ❌ | ✅ |
-| A duplicate listener added once | ❌ | ✅ | ✅ |
-| `handleEvent` objects as listeners | ❌ | ✅ | ✅ |
-| `{ signal }` option on `addEventListener` | ❌ | ❌ | ✅ |
-| `fetch` abort on Chrome 42–65 (native `fetch`) | ✅ | ❌ | ✅ |
-
-**Not yet run on:** Safari 7.0 and older, or real Safari 7.1–12 hardware.
-
-<br />
-
----
-
-## 📝 Project Status & Notes
-
-| | |
-|---|---|
-| **Status** | Alpha. The API is the DOM standard's; internals are still being tuned. |
-| **Size** | 3.4 kB min+gzip. |
-| **Targets** | Chrome 38+ and Safari 7.1+, including smart-TV and set-top-box webviews. Measured on Chromium 41–100 and a 2017 LG webOS 3.5 TV. |
-| **Known gaps** | Slower than abort-controller on the abort and listeners tests on the TV. On Chrome 42–65 an aborted native `fetch` keeps downloading in the background (the engine can't cancel it). Not yet run on a real old Safari. |
-
-<br />
-
----
-
-## 📄 License
-
-[MIT](LICENSE)
+Alpha: the API is the DOM standard's, the internals are still being tuned. [MIT](LICENSE).
