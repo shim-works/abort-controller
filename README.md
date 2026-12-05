@@ -3,12 +3,13 @@
 <p align="center"><strong>Cancel requests without feeding the garbage collector.</strong></p>
 
 <p align="center">
-  <code>AbortController</code> and <code>AbortSignal</code>, the whole current spec, built for smart TVs, set-top boxes and other hardware that's past its prime.
+  <code>AbortController</code> and <code>AbortSignal</code>, the whole current spec, built for smart TVs, set-top boxes and other hardware that's past its prime.<br />
   Chrome 38+ / Safari 7.1+. No dependencies.
 </p>
 
 <p align="center">
-  <strong>3.1× faster</strong> than abortcontroller-polyfill on Chrome 38 &nbsp;·&nbsp; <strong>7.1× faster</strong> <code>any()</code> &nbsp;·&nbsp; <strong>5× less</strong> garbage under stress (Chromium 41)
+  <strong>3.1× faster</strong> than abortcontroller-polyfill on Chrome 38<br />
+  <strong>5× less</strong> garbage under stress (Chromium 41)
 </p>
 
 <br />
