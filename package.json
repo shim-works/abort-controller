@@ -1,6 +1,6 @@
 {
   "name": "@shim-works/abort-controller",
-  "version": "0.1.0-alpha.0",
+  "version": "0.1.0-alpha.1",
   "description": "AbortController / AbortSignal polyfill for slow hardware (smart TV, set-top box) — Chrome >= 38 / Safari >= 7.1, lean on garbage",
   "keywords": [
     "abortcontroller",
