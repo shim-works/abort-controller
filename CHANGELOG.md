@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- The ESM build's shared chunk is lowered to ES5 and checked like the other files. Up to 0.1.0-alpha.2 it kept `let`, `const` and arrow functions, so a bundler that doesn't transpile `node_modules` shipped syntax Chrome 38–44 can't parse.
+- A listener's error is rethrown by a timer that is passed it, not one that closes over it: Babel turned the closure into a function per loop iteration in the dispatch loop.
+
 ## 0.1.0-alpha.2 (2026-12-07)
 
 - The abort event is a plain object on every engine, still `instanceof Event`, instead of a real Event pointed at the signal with four `defineProperty` calls (Chrome 42+). Teardown bench, 3 runs (2026-12-06): Chromium 45 2,515 ms to 223 ms, garbage 109 MB to 39 MB; Chromium 61 760 ms to 413 ms, 60 MB to 37 MB.

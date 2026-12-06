@@ -434,9 +434,15 @@ signalPrototype.dispatchEvent = function (this: any, event: any): boolean {
           callback.handleEvent(event);
         }
       } catch (error) {
-        setTimeout(() => {
-          throw error;
-        }, 0);
+        // Thrown again on its own task, so the other listeners still run. Passed in, not captured: Babel
+        // wraps a loop body that has a closure over a catch binding in a function per iteration.
+        setTimeout(
+          (thrown: any) => {
+            throw thrown;
+          },
+          0,
+          error,
+        );
       }
     }
     return !event.defaultPrevented;
@@ -499,9 +505,14 @@ signalPrototype.dispatchEvent = function (this: any, event: any): boolean {
           callback.handleEvent(event);
         }
       } catch (error) {
-        setTimeout(() => {
-          throw error;
-        }, 0);
+        // As above: passed in, not captured.
+        setTimeout(
+          (thrown: any) => {
+            throw thrown;
+          },
+          0,
+          error,
+        );
       }
       if (event._isStopped === true) {
         isStopped = true;

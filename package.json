@@ -50,7 +50,7 @@
     "access": "public"
   },
   "scripts": {
-    "build": "tsup && node scripts/downlevel-es5.mjs dist/index.global.js dist/index.js dist/index.mjs dist/ponyfill.js dist/ponyfill.mjs && node scripts/verify-es5.mjs dist/index.global.js dist/index.js dist/index.mjs dist/ponyfill.js dist/ponyfill.mjs && node scripts/check-no-symbol.mjs && node -e \"require('./dist/index.js'); console.log('loads in Node')\"",
+    "build": "tsup && node scripts/downlevel-es5.mjs dist/index.global.js dist/index.js dist/index.mjs dist/ponyfill.js dist/ponyfill.mjs dist/chunk-*.mjs && node scripts/verify-es5.mjs dist/index.global.js dist/index.js dist/index.mjs dist/ponyfill.js dist/ponyfill.mjs dist/chunk-*.mjs && node scripts/check-no-symbol.mjs && node -e \"require('./dist/index.js'); console.log('loads in Node')\"",
     "lint": "tsc && node scripts/check-source.mjs",
     "test": "vitest run",
     "bench:vendor": "node bench/build-vendor.mjs",
