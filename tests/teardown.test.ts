@@ -51,6 +51,30 @@ describe('teardown', () => {
     expect(n).toBe(0);
   });
 
+  it('{ signal } leaves nothing on the target once that signal aborts', () => {
+    const page = new (AbortController as any)();
+    const targets = Array.from({ length: 100 }, () => new (AbortController as any)().signal);
+    const held = targets.map(tracked);
+    for (const target of targets) {
+      target.addEventListener('ping', () => {}, { signal: page.signal });
+    }
+    page.abort();
+    expect(held.every((live) => live.size === 0)).toBe(true);
+  });
+
+  it('{ signal } with an already aborted signal adds nothing anywhere', () => {
+    const page = new (AbortController as any)();
+    page.abort();
+    const heldOnPage = tracked(page.signal);
+    // The listener itself is checked by dispatch: the tracker counts the add call even when it is refused.
+    const target = new (AbortController as any)().signal;
+    let n = 0;
+    target.addEventListener('ping', () => n++, { signal: page.signal });
+    target.dispatchEvent(new Event('ping'));
+    expect(n).toBe(0);
+    expect(heldOnPage.size).toBe(0);
+  });
+
   it('fetch-style add and remove leaves the list empty', () => {
     const page = new (AbortController as any)();
     const fns = Array.from({ length: 50 }, () => () => {});
