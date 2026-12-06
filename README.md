@@ -57,6 +57,32 @@ Controllers made and dropped back to back, to show what each library costs the g
 | JS garbage allocated | 581 MB | 229 MB | **114 MB** | **5.1× less** than abortcontroller-polyfill, **2× less** than abort-controller |
 | GC pause time | 147 ms | 543 ms | **35 ms** | **4.2× less** than abortcontroller-polyfill, **15× less** than abort-controller |
 
+### A TV app session (emulator, Chromium 41–66)
+
+30 screens of 6 rails × 20 tiles. A controller per tile and per rail request; leaving a screen aborts them all. Focus moves every 100 ms, the screen changes every 2 s.
+
+| Chromium | abortcontroller-polyfill | abort-controller | @shim-works/abort-controller | native |
+|---|---:|---:|---:|---:|
+| 41 | 452 ms | 314 ms | **231 ms** | – |
+| 45 | 629 ms | 441 ms | **197 ms** | – |
+| 49 | 389 ms | 329 ms | **271 ms** | – |
+| 56 | 339 ms | 264 ms | **230 ms** | – |
+| 61 | 311 ms | 239 ms | **176 ms** | – |
+| 66 | 300 ms | 222 ms | **217 ms** | 224 ms |
+
+GC pause while tearing screens down (controllers made, given a listener and aborted):
+
+| Chromium | abortcontroller-polyfill | abort-controller | @shim-works/abort-controller | native |
+|---|---:|---:|---:|---:|
+| 41 | 368 ms | 358 ms | **13 ms** | – |
+| 45 | 63 ms | 350 ms | **7.5 ms** | – |
+| 49 | 208 ms | 439 ms | **7.3 ms** | – |
+| 56 | 185 ms | 393 ms | **10 ms** | – |
+| 61 | 182 ms | 545 ms | **9.9 ms** | – |
+| 66 | 192 ms | 155 ms | 145 ms | **134 ms** |
+
+<sub>Main-thread time per session, then GC pause. Median of 2 runs, 2026-12-06; @shim-works/abort-controller on Chromium 45–61, median of 3 runs later the same day.</sub>
+
 ### What you get
 
 | | abortcontroller-polyfill | abort-controller | @shim-works/abort-controller |
