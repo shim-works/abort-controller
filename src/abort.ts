@@ -40,6 +40,15 @@ const ONCE = 2;
 const HAS_REMOVER = 4;
 
 /*
+ * abort() with no reason stores this placeholder; the AbortError is made the
+ * first time `reason` is read, then kept, so every read sees the same object.
+ * Most aborts (a screen torn down, a request cancelled) never read it, and on
+ * Chrome < 46 the error is a real Error whose stack capture is most of an
+ * abort's garbage. The error's stack points at that first read, not at abort().
+ */
+const DEFAULT_REASON: any = {};
+
+/*
  * What the engine can do, found out once at load: a throw per abort is costly
  * garbage on old V8 (an Error with a stack each time).
  *   - DOMException is constructible from Chrome 46 / Safari 10.
@@ -78,18 +87,27 @@ function PlainEvent(this: any, type: string, target: any) {
   this._isStopped = false;
 }
 /*
- * On Event.prototype, so `instanceof Event` holds, only where its attributes
- * aren't getters there (old engines keep them on the instance): assigning
- * `target` through a getter-only accessor throws in strict code.
+ * On Event.prototype, so `instanceof Event` holds. Newer engines keep Event's
+ * attributes as getters there, and a native getter called on our object
+ * throws, so every one is shadowed below by a writable data property: the
+ * constructor's plain assignments then land on the instance.
+ *
+ * Used on every engine, not only where a real Event can't be retargeted: a
+ * real Event plus four defineProperty calls per abort cost far more. Chromium
+ * 45, teardown bench, 3 runs (2026-12-06): 2,515 ms to 223 ms, garbage 109 MB
+ * to 39 MB.
  */
 const hasEvent = typeof Event === 'function';
-const hasEventPrototypeGetters = hasEvent && Object.getOwnPropertyDescriptor(Event.prototype, 'target') !== undefined;
-const canInheritEvent = hasEvent && !hasEventPrototypeGetters;
-const plainEventPrototype: any = canInheritEvent ? Object.create(Event.prototype) : {};
+const plainEventPrototype: any = hasEvent ? Object.create(Event.prototype) : {};
 PlainEvent.prototype = plainEventPrototype;
 // defineProperty, not assignment: Event.prototype has getter-only accessors for these on newer engines.
 const plainConstants: any = {
   constructor: PlainEvent,
+  type: '',
+  target: null,
+  currentTarget: null,
+  srcElement: null,
+  timeStamp: 0,
   eventPhase: 2,
   bubbles: false,
   cancelable: false,
@@ -111,6 +129,18 @@ const plainConstants: any = {
 };
 for (const name in plainConstants) {
   Object.defineProperty(plainEventPrototype, name, { value: plainConstants[name], writable: true, configurable: true });
+}
+// Any other getter the engine has (path, scoped, ...) reads as on a fresh, undispatched event instead of throwing.
+if (hasEvent) {
+  const fresh: any = new Event('abort');
+  const names = Object.getOwnPropertyNames(Event.prototype);
+  for (let i = 0; i < names.length; i++) {
+    const descriptor = Object.getOwnPropertyDescriptor(Event.prototype, names[i]);
+    const isUnshadowedGetter = descriptor !== undefined && descriptor.get !== undefined && !plainEventPrototype.hasOwnProperty(names[i]);
+    if (isUnshadowedGetter) {
+      Object.defineProperty(plainEventPrototype, names[i], { value: fresh[names[i]], writable: true, configurable: true });
+    }
+  }
 }
 
 /* ---------------------------------------------------------------- AbortSignal */
@@ -144,24 +174,17 @@ const abortSignal = (signal: any, reason: any): void => {
   if (signal[REASON] !== undefined) {
     return;
   }
-  if (reason !== undefined) {
-    signal[REASON] = reason;
-  } else if (canConstructDOMException) {
-    signal[REASON] = new DOMException('signal is aborted without reason', 'AbortError');
-  } else {
-    const error: any = new Error('signal is aborted without reason');
-    error.name = 'AbortError';
-    error.code = 20;
-    signal[REASON] = error;
-  }
+  signal[REASON] = reason === undefined ? DEFAULT_REASON : reason;
   const dependents = signal[DEPENDENTS];
   let fire: any[] | null = null;
   if (dependents !== null) {
     signal[DEPENDENTS] = null;
+    // Every dependent shares this signal's reason object, so it is made now, not on a later read.
+    const shared = signal.reason;
     for (let i = 0; i < dependents.length; i++) {
       const dependent = dependents[i];
       if (dependent !== null && dependent[REASON] === undefined) {
-        dependent[REASON] = signal[REASON];
+        dependent[REASON] = shared;
         if (fire === null) {
           fire = [];
         }
@@ -187,17 +210,7 @@ const abortSignal = (signal: any, reason: any): void => {
   }
   for (let n = 0; n < count; n++) {
     const target = n === 0 ? signal : fire![n - 1];
-    let event: any;
-    if (canRetargetEvent) {
-      event = new Event('abort');
-      Object.defineProperty(event, 'target', { value: target, configurable: true });
-      Object.defineProperty(event, 'currentTarget', { value: target, configurable: true });
-      Object.defineProperty(event, 'srcElement', { value: target, configurable: true });
-      Object.defineProperty(event, 'eventPhase', { value: 2, configurable: true });
-    } else {
-      event = new (PlainEvent as any)('abort', target);
-    }
-    target.dispatchEvent(event);
+    target.dispatchEvent(new (PlainEvent as any)('abort', target));
   }
 };
 
@@ -213,6 +226,16 @@ Object.defineProperty(signalPrototype, 'reason', {
   configurable: true,
   enumerable: true,
   get: function (this: any) {
+    if (this[REASON] === DEFAULT_REASON) {
+      if (canConstructDOMException) {
+        this[REASON] = new DOMException('signal is aborted without reason', 'AbortError');
+      } else {
+        const error: any = new Error('signal is aborted without reason');
+        error.name = 'AbortError';
+        error.code = 20;
+        this[REASON] = error;
+      }
+    }
     return this[REASON];
   },
 });
@@ -249,7 +272,7 @@ Object.defineProperty(signalPrototype, 'onabort', {
 
 signalPrototype.throwIfAborted = function (this: any): void {
   if (this[REASON] !== undefined) {
-    throw this[REASON];
+    throw this.reason;
   }
 };
 
@@ -492,16 +515,7 @@ signalPrototype.dispatchEvent = function (this: any, event: any): boolean {
 
 (AbortSignal as any).abort = (reason?: any): any => {
   const signal = new (Signal as any)();
-  if (reason !== undefined) {
-    signal[REASON] = reason;
-  } else if (canConstructDOMException) {
-    signal[REASON] = new DOMException('signal is aborted without reason', 'AbortError');
-  } else {
-    const error: any = new Error('signal is aborted without reason');
-    error.name = 'AbortError';
-    error.code = 20;
-    signal[REASON] = error;
-  }
+  signal[REASON] = reason === undefined ? DEFAULT_REASON : reason;
   return signal;
 };
 
