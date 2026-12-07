@@ -230,7 +230,14 @@ Object.defineProperty(signalPrototype, 'reason', {
       if (canConstructDOMException) {
         this[REASON] = new DOMException('signal is aborted without reason', 'AbortError');
       } else {
+        /*
+         * No stack: capturing one is nearly all of an Error's cost, and one frame costs about the same as ten.
+         * It would only point inside this getter anyway. V8 only; other engines ignore the limit.
+         */
+        const limit = (Error as any).stackTraceLimit;
+        (Error as any).stackTraceLimit = 0;
         const error: any = new Error('signal is aborted without reason');
+        (Error as any).stackTraceLimit = limit;
         error.name = 'AbortError';
         error.code = 20;
         this[REASON] = error;
