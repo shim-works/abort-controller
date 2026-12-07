@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.0-alpha.3 (2026-12-07)
 
 - The default reason on Chrome < 46 is an Error with no stack trace: capturing one was nearly all its cost, and it pointed inside the polyfill. Abort test, reading `reason` every pass, 3 runs (2026-12-07): Chromium 41 2,734 ms to 2,338 ms, Chromium 45 2,516 ms to 2,002 ms; garbage 146 MB to 115 MB.
 - The ESM build's shared chunk is lowered to ES5 and checked like the other files. Up to 0.1.0-alpha.2 it kept `let`, `const` and arrow functions, so a bundler that doesn't transpile `node_modules` shipped syntax Chrome 38–44 can't parse.
