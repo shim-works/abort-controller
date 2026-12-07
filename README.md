@@ -8,7 +8,7 @@
 </p>
 
 <p align="center">
-  <strong>3.1× faster</strong> than abortcontroller-polyfill on Chrome 38<br />
+  <strong>4.5× faster</strong> than abortcontroller-polyfill on Chrome 38<br />
   <strong>5× less</strong> garbage under stress (Chromium 41)
 </p>
 
@@ -43,12 +43,12 @@ Every build is already ES5. If your bundler runs Babel over `node_modules`, you 
 
 | Workload | abortcontroller-polyfill | abort-controller | @shim-works/abort-controller | vs abortcontroller-polyfill |
 |---|---:|---:|---:|---:|
-| Churn: a controller per request | 8,400 ms | 2,970 ms | **2,674 ms** | **3.1× faster** |
-| `any()`: a page signal plus each request's | 20,182 ms | no `any()` | **2,861 ms** | **7.1× faster** |
-| Abort: two listeners and `onabort` | 7,530 ms | **2,887 ms** | 3,433 ms | **2.2× faster** |
-| Listeners: ten added and removed | 1,937 ms | **918 ms** | 1,578 ms | **1.2× faster** |
+| Churn: a controller per request | 8,932 ms | 2,996 ms | **1,980 ms** | **4.5× faster** |
+| `any()`: a page signal plus each request's | 20,198 ms | no `any()` | **2,576 ms** | **7.8× faster** |
+| Abort: two listeners, `onabort`, `reason` read | 7,310 ms | **3,022 ms** | 3,048 ms | **2.4× faster** |
+| Listeners: ten added and removed | 1,882 ms | **927 ms** | 1,643 ms | **1.1× faster** |
 
-<sub>abort-controller is faster on abort and listeners, and has no `reason`, `throwIfAborted()`, `AbortSignal.abort()`, `timeout()` or `any()`.</sub>
+<sub>The TV's own browser, 2026-12-07. abort-controller has no `reason`, `throwIfAborted()`, `AbortSignal.abort()`, `timeout()` or `any()`.</sub>
 
 ### Stress test on Chromium 41 (emulator, 2,000 passes)
 
