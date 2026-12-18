@@ -35,6 +35,17 @@ import App from './App';
 
 Rather not touch globals? `import { AbortController, AbortSignal } from '@shim-works/abort-controller/ponyfill'`. No bundler? `dist/index.global.js` drops straight into a `<script>` tag.
 
+### Works great with [@shim-works/fetch](https://github.com/shim-works/fetch)
+
+No `fetch` at all (Chrome below 42)? Add `@shim-works/fetch`: a real abort that cancels the request, with whatwg-fetch's API and far less garbage. Where the engine has its own `fetch`, this package makes it honour your signal, so you only need the one.
+
+```js
+import '@shim-works/abort-controller';
+import '@shim-works/fetch';
+```
+
+Either order works. Tested together on Chromium 41, 43, 49, 56, 61, 66, 73 and 78, and current Chrome (18 Dec 2026).
+
 Every build is already ES5. If your bundler runs Babel over `node_modules`, you can leave `@shim-works` out: there's nothing left to lower, and `useBuiltIns: 'usage'` would only add core-js for what we already feature-detect.
 
 ## The numbers
@@ -94,7 +105,8 @@ GC pause while tearing screens down (controllers made, given a listener and abor
 | `AbortSignal.abort()` | ❌ | ❌ | ✅ |
 | `AbortSignal.timeout()`, `AbortSignal.any()` | ✅ | ❌ | ✅ |
 | A duplicate listener added once, `handleEvent` objects | ❌ | ✅ | ✅ |
-| `{ signal }` option on `addEventListener` | ❌ | ❌ | ✅ |
+| `{ signal }` option on `addEventListener`, on the signal | ❌ | ❌ | ✅ |
+| `{ signal }` option on `addEventListener`, on elements, `window`, XHR (Chrome < 90) | ❌ | ❌ | ✅ |
 | Aborts the native `fetch` on Chrome 42–65 | ✅ | ❌ | ✅ |
 
 ## Migrating
@@ -106,7 +118,9 @@ One line. Swap it in, and don't load two AbortController polyfills at once:
 + import '@shim-works/abort-controller';
 ```
 
-A duplicate listener now runs once, as the spec says. On Chrome 42–65 an aborted native `fetch` rejects straight away, but the engine can't cancel it, so the download finishes in the background.
+A duplicate listener now runs once, as the spec says. On Chrome 42–65 an aborted native `fetch` rejects straight away, but the engine can't cancel it, so the download finishes in the background. On Chrome 66–97 the engine's own `fetch` is wrapped so it rejects with the signal's `reason`. Reading the body of a request aborted after its response arrived still rejects with the engine's `AbortError` there.
+
+On Chrome < 90 the global entry patches `EventTarget.prototype.addEventListener` and `removeEventListener` so `{ signal }` works on every target. On Chrome < 49, where the engine reads any options object as `capture: true`, both methods pass its `capture` flag instead. `once` and `passive` are not filled. On Chromium 41, 49, 66 and 78, plain add/remove calls made the same garbage as the engine alone. 100,000 listeners removed by `{ signal }` took the same time as writing that teardown by hand on 41 and 49, and 5% longer on 66 and 78. Medians of 5, emulator, 18 Dec 2026.
 
 ## Status
 

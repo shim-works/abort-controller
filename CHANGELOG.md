@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- `addEventListener(type, listener, { signal })` works on every EventTarget where the engine ignores the option (Chrome < 90): elements, `window`, XHR, and a native `AbortSignal` on Chrome 66–89. Up to now it only worked on the polyfill's own signal. Removing the listener by hand also takes its remover off the signal. On Chrome < 49 an options object is passed as its `capture` flag, in both methods.
+- Chrome 42–65: `fetch(request.clone())` honours the signal. The engine's `clone()` dropped it, so the abort was ignored and the request resolved.
+- Chrome 42–65: a `Request` made without a signal has one, as the spec says. Up to now `request.signal` was `undefined`.
+- Chrome 66–97: a Request's own signal reads the reason of the signal it follows. Up to now it was `undefined`.
+- Chrome 66–97: the engine's `fetch` rejects with the signal's `reason`. Up to now it rejected with its own `AbortError`, so `AbortSignal.timeout()` never gave a `TimeoutError`. A fetch with no signal goes straight through.
+- Installing over a writable but non-configurable member assigns it. On Chromium 41, `EventTarget.prototype.addEventListener` is one.
+
 ## 0.1.0-alpha.3 (2026-12-07)
 
 - The default reason on Chrome < 46 is an Error with no stack trace: capturing one was nearly all its cost, and it pointed inside the polyfill. Abort test, reading `reason` every pass, 3 runs (2026-12-07): Chromium 41 2,734 ms to 2,338 ms, Chromium 45 2,516 ms to 2,002 ms; garbage 146 MB to 115 MB.

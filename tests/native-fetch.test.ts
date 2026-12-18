@@ -8,6 +8,7 @@ const win: any = window;
 const engineWithFetchOnly = async (tag: string, run: () => Promise<void>, fetchOverride?: any): Promise<void> => {
   const saved = [win.AbortController, win.AbortSignal, win.fetch, win.Request];
   const signalGetter = Object.getOwnPropertyDescriptor(win.Request.prototype, 'signal');
+  const clone = win.Request.prototype.clone;
   delete win.AbortController;
   delete win.AbortSignal;
   delete win.Request.prototype.signal;
@@ -20,6 +21,7 @@ const engineWithFetchOnly = async (tag: string, run: () => Promise<void>, fetchO
   } finally {
     [win.AbortController, win.AbortSignal, win.fetch, win.Request] = saved;
     Object.defineProperty(saved[3].prototype, 'signal', signalGetter!);
+    saved[3].prototype.clone = clone;
   }
 };
 
@@ -65,6 +67,27 @@ describe('native fetch without AbortController', () => {
       const pending = win.fetch(request);
       c.abort('why');
       await expect(pending).rejects.toBe('why');
+    });
+  });
+
+  it('fetch(request.clone()) honours the signal', async () => {
+    await engineWithFetchOnly('clone', async () => {
+      const c = new win.AbortController();
+      const copy = new win.Request(location.href, { signal: c.signal }).clone();
+      expect(copy.signal).toBe(c.signal);
+      const pending = win.fetch(copy);
+      c.abort('why');
+      await expect(pending).rejects.toBe('why');
+    });
+  });
+
+  it('a Request made without a signal still has one', async () => {
+    await engineWithFetchOnly('default-signal', async () => {
+      const request = new win.Request(location.href);
+      expect(request.signal.aborted).toBe(false);
+      expect(new win.Request(location.href, { signal: null }).signal.aborted).toBe(false);
+      const response = await win.fetch(request);
+      expect(response.ok).toBe(true);
     });
   });
 

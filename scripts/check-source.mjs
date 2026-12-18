@@ -85,6 +85,14 @@ for (const [file, src] of [['src/abort.ts', abortSrc], ['src/index.ts', indexSrc
   check(helpers.length === 0, 'inline: helper functions in src/abort.ts: ' + helpers.join(', '));
 }
 
+/* The same for src/index.ts, with no exceptions: each fill is written where it installs. */
+{
+  const helpers = [...indexSrc.matchAll(/^(?:export )?(?:const|let|var) ([A-Za-z_$][\w$]*) = (?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*(?::[^=]*)?=>/gm)]
+    .map((m) => m[1])
+    .concat([...indexSrc.matchAll(/^(?:export )?function ([A-Za-z_$][\w$]*)/gm)].map((m) => m[1]));
+  check(helpers.length === 0, 'inline: helper functions in src/index.ts: ' + helpers.join(', '));
+}
+
 if (failures.length) {
   for (const f of failures) console.error('  ✗ ' + f);
   process.exit(1);
