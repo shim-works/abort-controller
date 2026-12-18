@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.0-alpha.4 (2026-12-18)
 
 - `addEventListener(type, listener, { signal })` works on every EventTarget where the engine ignores the option (Chrome < 90): elements, `window`, XHR, and a native `AbortSignal` on Chrome 66–89. Up to now it only worked on the polyfill's own signal. Removing the listener by hand also takes its remover off the signal. On Chrome < 49 an options object is passed as its `capture` flag, in both methods.
 - Chrome 42–65: `fetch(request.clone())` honours the signal. The engine's `clone()` dropped it, so the abort was ignored and the request resolved.
